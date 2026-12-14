@@ -1,0 +1,1453 @@
+"""Static AST analyzer for FastAPI routes, dependencies, and call graphs."""
+
+from __future__ import annotations
+
+import ast
+import builtins
+from collections import deque
+from dataclasses import dataclass, field
+import hashlib
+from pathlib import Path
+from typing import Iterable
+
+from atlas.models import (
+    AnalysisStats,
+    AnalysisSummary,
+    GraphEdge,
+    GraphNode,
+    RepoMetadata,
+    RouteGraph,
+    RouteSummary,
+    SourceLine,
+    SourceSnippet,
+)
+
+HTTP_DECORATOR_METHODS = {
+    "get": "GET",
+    "post": "POST",
+    "put": "PUT",
+    "patch": "PATCH",
+    "delete": "DELETE",
+    "options": "OPTIONS",
+    "head": "HEAD",
+    "trace": "TRACE",
+}
+
+_BUILTIN_NAMES = set(dir(builtins))
+
+# Standard container/string methods on unresolved objects that add noise without control-flow value.
+_PURE_STDLIB_METHODS = {
+    "add",
+    "append",
+    "clear",
+    "copy",
+    "count",
+    "decode",
+    "discard",
+    "encode",
+    "endswith",
+    "extend",
+    "format",
+    "get",
+    "index",
+    "insert",
+    "isalnum",
+    "isalpha",
+    "isdigit",
+    "islower",
+    "isoformat",
+    "isupper",
+    "items",
+    "join",
+    "keys",
+    "lower",
+    "lstrip",
+    "pop",
+    "remove",
+    "replace",
+    "reverse",
+    "rsplit",
+    "rstrip",
+    "setdefault",
+    "sort",
+    "split",
+    "splitlines",
+    "startswith",
+    "strip",
+    "title",
+    "update",
+    "upper",
+    "values",
+}
+
+_DEPENDS_NAMES = {"Depends", "Security"}
+
+
+@dataclass
+class FunctionRecord:
+    qualname: str
+    name: str
+    module: str
+    file: str
+    line: int
+    end_line: int
+    node: ast.FunctionDef | ast.AsyncFunctionDef
+    class_qualname: str | None = None
+
+
+@dataclass
+class ClassRecord:
+    qualname: str
+    name: str
+    module: str
+    file: str
+    line: int
+    end_line: int
+    node: ast.ClassDef
+    methods: dict[str, FunctionRecord] = field(default_factory=dict)
+
+
+@dataclass
+class RouterDef:
+    module: str
+    var_name: str
+    file: str
+    line: int
+    prefix: str = ""
+    tags: list[str] = field(default_factory=list)
+    dependencies: list[tuple[str, ast.expr, int]] = field(default_factory=list)
+
+
+@dataclass
+class IncludeRouterCall:
+    module: str
+    parent_var: str
+    router_expr: ast.expr
+    file: str
+    line: int
+    prefix: str = ""
+    tags: list[str] = field(default_factory=list)
+    dependencies: list[tuple[str, ast.expr, int]] = field(default_factory=list)
+
+
+@dataclass
+class RouteDecoratorHit:
+    module: str
+    file: str
+    target_var: str
+    methods: list[str]
+    local_path: str
+    decorator_line: int
+    tags: list[str]
+    dependencies: list[tuple[str, ast.expr, int]]
+    handler: FunctionRecord
+
+
+@dataclass
+class ModuleIndex:
+    file: str
+    module: str
+    source: str
+    lines: list[str]
+    tree: ast.Module
+    imports: dict[str, str] = field(default_factory=dict)
+    string_consts: dict[str, str] = field(default_factory=dict)
+    annotated_aliases: dict[str, ast.expr] = field(default_factory=dict)
+    functions: dict[str, FunctionRecord] = field(default_factory=dict)
+    classes: dict[str, ClassRecord] = field(default_factory=dict)
+    fastapi_vars: set[str] = field(default_factory=set)
+    router_vars: dict[str, RouterDef] = field(default_factory=dict)
+    include_calls: list[IncludeRouterCall] = field(default_factory=list)
+    route_hits: list[RouteDecoratorHit] = field(default_factory=list)
+
+
+@dataclass
+class RouteEntry:
+    summary: RouteSummary
+    handler: FunctionRecord
+    dependencies: list[tuple[str, ast.expr, int]]
+
+
+def _short_id(raw: str) -> str:
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _normalize_path(path: str) -> str:
+    cleaned = "/" + "/".join(part for part in path.split("/") if part)
+    return cleaned or "/"
+
+
+def join_paths(parts: Iterable[str]) -> str:
+    segments: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        for seg in part.split("/"):
+            if seg:
+                segments.append(seg)
+    return "/" + "/".join(segments) if segments else "/"
+
+
+def _dotted_name(expr: ast.expr) -> str | None:
+    parts: list[str] = []
+    cur: ast.expr = expr
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        parts.append(cur.id)
+        return ".".join(reversed(parts))
+    return None
+
+
+def _expr_label(expr: ast.expr) -> str:
+    dotted = _dotted_name(expr)
+    if dotted:
+        return dotted
+    try:
+        text = ast.unparse(expr)
+    except Exception:
+        return "<expr>"
+    return text if len(text) <= 48 else text[:45] + "..."
+
+
+def _eval_str_expr(expr: ast.expr, string_consts: dict[str, str]) -> str | None:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    if isinstance(expr, ast.Name) and expr.id in string_consts:
+        return string_consts[expr.id]
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        left = _eval_str_expr(expr.left, string_consts)
+        right = _eval_str_expr(expr.right, string_consts)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _eval_str_list(expr: ast.expr, string_consts: dict[str, str]) -> list[str]:
+    if not isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        return []
+    result: list[str] = []
+    for item in expr.elts:
+        val = _eval_str_expr(item, string_consts)
+        if val is not None:
+            result.append(val)
+    return result
+
+
+def _is_depends_call(expr: ast.expr, mod: ModuleIndex) -> ast.Call | None:
+    if not isinstance(expr, ast.Call):
+        return None
+    dotted = _dotted_name(expr.func)
+    if not dotted:
+        return None
+    leaf = dotted.split(".")[-1]
+    if leaf not in _DEPENDS_NAMES:
+        return None
+    if dotted in _DEPENDS_NAMES:
+        return expr
+    resolved = mod.imports.get(dotted.split(".")[0], "")
+    if resolved.startswith("fastapi"):
+        return expr
+    return expr
+
+
+def _extract_depends_from_list(
+    expr: ast.expr, mod: ModuleIndex
+) -> list[tuple[str, ast.expr, int]]:
+    deps: list[tuple[str, ast.expr, int]] = []
+    if not isinstance(expr, (ast.List, ast.Tuple)):
+        return deps
+    for item in expr.elts:
+        call = _is_depends_call(item, mod)
+        if call is None:
+            continue
+        dep_expr: ast.expr | None = None
+        if call.args:
+            dep_expr = call.args[0]
+        else:
+            for kw in call.keywords:
+                if kw.arg == "dependency":
+                    dep_expr = kw.value
+                    break
+        if dep_expr is not None:
+            deps.append((mod.module, dep_expr, getattr(call, "lineno", 1)))
+    return deps
+
+
+def _detect_package_roots(files: dict[str, str]) -> list[str]:
+    dirs_with_init: set[str] = set()
+    for path in files:
+        p = Path(path)
+        if p.name == "__init__.py" and len(p.parts) >= 2:
+            dirs_with_init.add("/".join(p.parts[:-1]))
+
+    roots: list[str] = [""]
+    for pkg_dir in sorted(dirs_with_init):
+        parent = "/".join(pkg_dir.split("/")[:-1])
+        if parent and parent not in dirs_with_init and parent not in roots:
+            roots.append(parent)
+    return roots
+
+
+def _module_names_for_file(rel_path: str, package_roots: list[str]) -> list[str]:
+    candidates: list[str] = []
+    for root in package_roots:
+        sub = rel_path
+        if root:
+            prefix = root + "/"
+            if not rel_path.startswith(prefix):
+                continue
+            sub = rel_path[len(prefix) :]
+        if sub.endswith("/__init__.py"):
+            mod = sub[: -len("/__init__.py")].replace("/", ".")
+        elif sub == "__init__.py":
+            continue
+        else:
+            mod = sub[: -len(".py")].replace("/", ".")
+        if mod and mod not in candidates:
+            candidates.append(mod)
+    if not candidates:
+        candidates.append(rel_path[: -len(".py")].replace("/", "."))
+    # Prefer shortest (most canonical) module name first.
+    candidates.sort(key=lambda m: (m.count("."), len(m)))
+    return candidates
+
+
+def _resolve_relative_import(
+    current_module: str, file_path: str, level: int, target_module: str | None
+) -> str:
+    if level == 0:
+        return target_module or ""
+    if file_path.endswith("/__init__.py") or file_path == "__init__.py":
+        pkg_parts = current_module.split(".") if current_module else []
+    else:
+        pkg_parts = current_module.split(".")[:-1]
+    up = level - 1
+    if up > len(pkg_parts):
+        base_parts: list[str] = []
+    else:
+        base_parts = pkg_parts[: len(pkg_parts) - up]
+    if target_module:
+        base_parts.extend(target_module.split("."))
+    return ".".join(p for p in base_parts if p)
+
+
+def _iter_body_statements(body: list[ast.stmt]) -> Iterable[ast.stmt]:
+    """Yield statements in source order, skipping nested def/class bodies."""
+    for stmt in body:
+        yield stmt
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(stmt, ast.If):
+            yield from _iter_body_statements(stmt.body)
+            yield from _iter_body_statements(stmt.orelse)
+        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+            yield from _iter_body_statements(stmt.body)
+            yield from _iter_body_statements(stmt.orelse)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            yield from _iter_body_statements(stmt.body)
+        elif isinstance(stmt, ast.Try):
+            yield from _iter_body_statements(stmt.body)
+            for handler in stmt.handlers:
+                yield from _iter_body_statements(handler.body)
+            yield from _iter_body_statements(stmt.orelse)
+            yield from _iter_body_statements(stmt.finalbody)
+        elif hasattr(ast, "Match") and isinstance(stmt, ast.Match):
+            for case in stmt.cases:
+                yield from _iter_body_statements(case.body)
+
+
+def _iter_expr_calls_in_order(node: ast.AST) -> list[ast.Call]:
+    """Collect Call nodes inside an expression/statement without descending into nested defs/lambdas."""
+    calls: list[ast.Call] = []
+
+    def visit(cur: ast.AST) -> None:
+        if isinstance(
+            cur,
+            (
+                ast.FunctionDef,
+                ast.AsyncFunctionDef,
+                ast.ClassDef,
+                ast.Lambda,
+            ),
+        ):
+            return
+        if isinstance(cur, ast.Call):
+            calls.append(cur)
+        for child in ast.iter_child_nodes(cur):
+            visit(child)
+
+    visit(node)
+    calls.sort(key=lambda c: (getattr(c, "lineno", 0), getattr(c, "col_offset", 0)))
+    return calls
+
+
+class RepositoryAnalyzer:
+    """Indexes Python files with `ast` and builds FastAPI route graphs."""
+
+    def __init__(self, files: dict[str, str], repo: RepoMetadata):
+        self.files = dict(sorted(files.items()))
+        self.repo = repo
+        self.warnings: list[str] = []
+        self.files_skipped = 0
+        self.files_parsed = 0
+
+        self.modules_by_name: dict[str, ModuleIndex] = {}
+        self.modules_by_file: dict[str, ModuleIndex] = {}
+        self.functions_by_qualname: dict[str, FunctionRecord] = {}
+        self.classes_by_qualname: dict[str, ClassRecord] = {}
+
+        self.routes: list[RouteEntry] = []
+        self.routes_by_id: dict[str, RouteEntry] = {}
+
+        self._index_repository()
+        self._discover_routes()
+
+    def github_line_url(self, file_path: str, line: int) -> str | None:
+        if self.repo.source_type != "github":
+            return None
+        return f"{self.repo.html_url}/blob/{self.repo.ref}/{file_path}#L{line}"
+
+    def make_snippet(
+        self, file_path: str, line: int, context: int = 3
+    ) -> SourceSnippet | None:
+        mod = self.modules_by_file.get(file_path)
+        if not mod:
+            return None
+        total = len(mod.lines)
+        if total == 0:
+            return None
+        clamped = max(1, min(line, total))
+        start = max(1, clamped - context)
+        end = min(total, clamped + context)
+        snippet_lines = [
+            SourceLine(num=idx, text=mod.lines[idx - 1])
+            for idx in range(start, end + 1)
+        ]
+        return SourceSnippet(
+            file=file_path,
+            start_line=start,
+            highlight_line=clamped,
+            lines=snippet_lines,
+            github_url=self.github_line_url(file_path, clamped),
+        )
+
+    def _source_line(self, file_path: str, line: int) -> str:
+        mod = self.modules_by_file.get(file_path)
+        if not mod or line < 1 or line > len(mod.lines):
+            return ""
+        return mod.lines[line - 1].strip()
+
+    def _index_repository(self) -> None:
+        package_roots = _detect_package_roots(self.files)
+        file_candidates: list[tuple[str, list[str]]] = [
+            (rel_path, _module_names_for_file(rel_path, package_roots))
+            for rel_path in self.files
+        ]
+
+        for rel_path, candidate_names in file_candidates:
+            source = self.files[rel_path]
+            try:
+                tree = ast.parse(source, filename=rel_path)
+            except SyntaxError as exc:
+                self.files_skipped += 1
+                self.warnings.append(
+                    f"Skipped {rel_path}: syntax error at line {exc.lineno or 1}"
+                )
+                continue
+
+            self.files_parsed += 1
+            canonical_module = candidate_names[0]
+            mod = ModuleIndex(
+                file=rel_path,
+                module=canonical_module,
+                source=source,
+                lines=source.splitlines(),
+                tree=tree,
+            )
+            self.modules_by_file[rel_path] = mod
+            for mod_name in candidate_names:
+                self.modules_by_name.setdefault(mod_name, mod)
+
+            self._populate_module(mod)
+
+    def _populate_module(self, mod: ModuleIndex) -> None:
+        for stmt in mod.tree.body:
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    local = alias.asname or alias.name.split(".")[0]
+                    target = alias.name if alias.asname else alias.name.split(".")[0]
+                    mod.imports[local] = target
+            elif isinstance(stmt, ast.ImportFrom):
+                base = _resolve_relative_import(
+                    mod.module, mod.file, stmt.level, stmt.module
+                )
+                for alias in stmt.names:
+                    if alias.name == "*":
+                        continue
+                    local = alias.asname or alias.name
+                    target = f"{base}.{alias.name}" if base else alias.name
+                    mod.imports[local] = target
+            elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                target = stmt.targets[0]
+                if isinstance(target, ast.Name):
+                    str_val = _eval_str_expr(stmt.value, mod.string_consts)
+                    if str_val is not None:
+                        mod.string_consts[target.id] = str_val
+                    if self._is_annotated_expr(stmt.value, mod):
+                        mod.annotated_aliases[target.id] = stmt.value
+                    self._check_app_or_router_assign(mod, target.id, stmt.value, stmt.lineno)
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                if stmt.value is not None:
+                    str_val = _eval_str_expr(stmt.value, mod.string_consts)
+                    if str_val is not None:
+                        mod.string_consts[stmt.target.id] = str_val
+                    if self._is_annotated_expr(stmt.value, mod):
+                        mod.annotated_aliases[stmt.target.id] = stmt.value
+                    self._check_app_or_router_assign(
+                        mod, stmt.target.id, stmt.value, stmt.lineno
+                    )
+            elif hasattr(ast, "TypeAlias") and isinstance(stmt, ast.TypeAlias):
+                if isinstance(stmt.name, ast.Name) and self._is_annotated_expr(
+                    stmt.value, mod
+                ):
+                    mod.annotated_aliases[stmt.name.id] = stmt.value
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn = FunctionRecord(
+                    qualname=f"{mod.module}.{stmt.name}",
+                    name=stmt.name,
+                    module=mod.module,
+                    file=mod.file,
+                    line=stmt.lineno,
+                    end_line=getattr(stmt, "end_lineno", stmt.lineno) or stmt.lineno,
+                    node=stmt,
+                )
+                mod.functions[stmt.name] = fn
+                self.functions_by_qualname[fn.qualname] = fn
+                self._scan_function_for_routes_and_includes(mod, stmt, fn)
+            elif isinstance(stmt, ast.ClassDef):
+                cls = ClassRecord(
+                    qualname=f"{mod.module}.{stmt.name}",
+                    name=stmt.name,
+                    module=mod.module,
+                    file=mod.file,
+                    line=stmt.lineno,
+                    end_line=getattr(stmt, "end_lineno", stmt.lineno) or stmt.lineno,
+                    node=stmt,
+                )
+                for item in stmt.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        mrec = FunctionRecord(
+                            qualname=f"{cls.qualname}.{item.name}",
+                            name=item.name,
+                            module=mod.module,
+                            file=mod.file,
+                            line=item.lineno,
+                            end_line=getattr(item, "end_lineno", item.lineno)
+                            or item.lineno,
+                            node=item,
+                            class_qualname=cls.qualname,
+                        )
+                        cls.methods[item.name] = mrec
+                        self.functions_by_qualname[mrec.qualname] = mrec
+                mod.classes[stmt.name] = cls
+                self.classes_by_qualname[cls.qualname] = cls
+
+        # Scan module statements (including conditional `if` blocks) for include_router(...) calls.
+        for stmt in mod.tree.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn = mod.functions[stmt.name]
+                self._collect_route_decorators(mod, stmt, fn)
+        for stmt in _iter_body_statements(mod.tree.body):
+            if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+                self._check_include_router_call(mod, stmt.value)
+
+    def _scan_function_for_routes_and_includes(
+        self,
+        mod: ModuleIndex,
+        fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+        parent_fn: FunctionRecord,
+    ) -> None:
+        """Scan factory functions (e.g. create_app) for FastAPI/APIRouter defs, includes, and nested routes."""
+        for stmt in _iter_body_statements(fn_node.body):
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                if isinstance(stmt.targets[0], ast.Name):
+                    self._check_app_or_router_assign(
+                        mod, stmt.targets[0].id, stmt.value, stmt.lineno
+                    )
+            elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+                self._check_include_router_call(mod, stmt.value)
+
+        for stmt in fn_node.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.decorator_list:
+                nested_fn = FunctionRecord(
+                    qualname=f"{parent_fn.qualname}.{stmt.name}",
+                    name=stmt.name,
+                    module=mod.module,
+                    file=mod.file,
+                    line=stmt.lineno,
+                    end_line=getattr(stmt, "end_lineno", stmt.lineno) or stmt.lineno,
+                    node=stmt,
+                )
+                self.functions_by_qualname[nested_fn.qualname] = nested_fn
+                self._collect_route_decorators(mod, stmt, nested_fn)
+
+    def _is_annotated_expr(self, expr: ast.expr, mod: ModuleIndex) -> bool:
+        if not isinstance(expr, ast.Subscript):
+            return False
+        dotted = _dotted_name(expr.value)
+        if not dotted:
+            return False
+        leaf = dotted.split(".")[-1]
+        if leaf == "Annotated":
+            return True
+        resolved = mod.imports.get(dotted.split(".")[0], "")
+        return resolved.endswith("Annotated")
+
+    def _callee_matches(self, expr: ast.expr, mod: ModuleIndex, target_name: str) -> bool:
+        dotted = _dotted_name(expr)
+        if not dotted:
+            return False
+        leaf = dotted.split(".")[-1]
+        if leaf != target_name:
+            return False
+        root = dotted.split(".")[0]
+        if root in mod.imports:
+            imp = mod.imports[root]
+            return "fastapi" in imp or imp.endswith(target_name)
+        return dotted == target_name
+
+    def _check_app_or_router_assign(
+        self, mod: ModuleIndex, var_name: str, value: ast.expr, line: int
+    ) -> None:
+        if not isinstance(value, ast.Call):
+            return
+        if self._callee_matches(value.func, mod, "FastAPI"):
+            mod.fastapi_vars.add(var_name)
+            return
+        if self._callee_matches(value.func, mod, "APIRouter"):
+            prefix = ""
+            tags: list[str] = []
+            deps: list[tuple[str, ast.expr, int]] = []
+            for kw in value.keywords:
+                if kw.arg == "prefix":
+                    val = _eval_str_expr(kw.value, mod.string_consts)
+                    if val is not None:
+                        prefix = val
+                elif kw.arg == "tags":
+                    tags = _eval_str_list(kw.value, mod.string_consts)
+                elif kw.arg == "dependencies":
+                    deps.extend(_extract_depends_from_list(kw.value, mod))
+            mod.router_vars[var_name] = RouterDef(
+                module=mod.module,
+                var_name=var_name,
+                file=mod.file,
+                line=line,
+                prefix=prefix,
+                tags=tags,
+                dependencies=deps,
+            )
+
+    def _check_include_router_call(self, mod: ModuleIndex, call: ast.Call) -> None:
+        if not isinstance(call.func, ast.Attribute) or call.func.attr != "include_router":
+            return
+        if not isinstance(call.func.value, ast.Name):
+            return
+        parent_var = call.func.value.id
+        router_expr: ast.expr | None = call.args[0] if call.args else None
+        prefix = ""
+        tags: list[str] = []
+        deps: list[tuple[str, ast.expr, int]] = []
+        for kw in call.keywords:
+            if kw.arg == "router" and router_expr is None:
+                router_expr = kw.value
+            elif kw.arg == "prefix":
+                val = _eval_str_expr(kw.value, mod.string_consts)
+                if val is not None:
+                    prefix = val
+            elif kw.arg == "tags":
+                tags = _eval_str_list(kw.value, mod.string_consts)
+            elif kw.arg == "dependencies":
+                deps.extend(_extract_depends_from_list(kw.value, mod))
+        if router_expr is None:
+            return
+        mod.include_calls.append(
+            IncludeRouterCall(
+                module=mod.module,
+                parent_var=parent_var,
+                router_expr=router_expr,
+                file=mod.file,
+                line=call.lineno,
+                prefix=prefix,
+                tags=tags,
+                dependencies=deps,
+            )
+        )
+
+    def _collect_route_decorators(
+        self,
+        mod: ModuleIndex,
+        stmt: ast.FunctionDef | ast.AsyncFunctionDef,
+        fn: FunctionRecord,
+    ) -> None:
+        for dec in stmt.decorator_list:
+            if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
+                continue
+            attr = dec.func.attr
+            if attr not in HTTP_DECORATOR_METHODS and attr != "api_route":
+                continue
+            target_var = _dotted_name(dec.func.value)
+            if not target_var:
+                continue
+            # Only treat as FastAPI route if target_var is a known app/router or file uses FastAPI/APIRouter.
+            is_known_target = (
+                target_var in mod.fastapi_vars
+                or target_var in mod.router_vars
+                or any("fastapi" in imp for imp in mod.imports.values())
+            )
+            if not is_known_target:
+                continue
+
+            path_expr: ast.expr | None = dec.args[0] if dec.args else None
+            methods: list[str] = (
+                [HTTP_DECORATOR_METHODS[attr]] if attr in HTTP_DECORATOR_METHODS else []
+            )
+            tags: list[str] = []
+            deps: list[tuple[str, ast.expr, int]] = []
+
+            for kw in dec.keywords:
+                if kw.arg == "path" and path_expr is None:
+                    path_expr = kw.value
+                elif kw.arg == "methods" and attr == "api_route":
+                    methods = [m.upper() for m in _eval_str_list(kw.value, mod.string_consts)]
+                elif kw.arg == "tags":
+                    tags = _eval_str_list(kw.value, mod.string_consts)
+                elif kw.arg == "dependencies":
+                    deps.extend(_extract_depends_from_list(kw.value, mod))
+
+            if attr == "api_route" and not methods:
+                methods = ["GET"]
+
+            if path_expr is None:
+                self.warnings.append(
+                    f"Skipped route decorator without path in {mod.file}:{dec.lineno}"
+                )
+                continue
+
+            local_path = _eval_str_expr(path_expr, mod.string_consts)
+            if local_path is None:
+                self.warnings.append(
+                    f"Skipped dynamic route path in {mod.file}:{dec.lineno}"
+                )
+                continue
+
+            mod.route_hits.append(
+                RouteDecoratorHit(
+                    module=mod.module,
+                    file=mod.file,
+                    target_var=target_var,
+                    methods=methods,
+                    local_path=local_path,
+                    decorator_line=dec.lineno,
+                    tags=tags,
+                    dependencies=deps,
+                    handler=fn,
+                )
+            )
+
+    def _resolve_router_ref(
+        self, from_mod: ModuleIndex, expr: ast.expr
+    ) -> tuple[str, str] | None:
+        dotted = _dotted_name(expr)
+        if not dotted:
+            return None
+        parts = dotted.split(".")
+        if len(parts) == 1:
+            name = parts[0]
+            if name in from_mod.router_vars:
+                return (from_mod.module, name)
+            imp = from_mod.imports.get(name)
+            if imp and "." in imp:
+                mod_name, var_name = imp.rsplit(".", 1)
+                target_mod = self.modules_by_name.get(mod_name)
+                if target_mod and var_name in target_mod.router_vars:
+                    return (target_mod.module, var_name)
+            return None
+
+        head, rest = parts[0], parts[1:]
+        imp = from_mod.imports.get(head)
+        if imp:
+            candidate_mod_name = ".".join([imp, *rest[:-1]]) if len(rest) > 1 else imp
+            var_name = rest[-1]
+            target_mod = self.modules_by_name.get(candidate_mod_name)
+            if target_mod and var_name in target_mod.router_vars:
+                return (target_mod.module, var_name)
+            # Support `import app.routers.books` -> imp == "app", parts == ["app", "routers", "books", "router"]
+            full_mod_name = ".".join(parts[:-1])
+            target_mod = self.modules_by_name.get(full_mod_name)
+            if target_mod and var_name in target_mod.router_vars:
+                return (target_mod.module, var_name)
+        return None
+
+    def _discover_routes(self) -> None:
+        # Build mount graph: (module, var_name) -> list[(child_key, IncludeRouterCall)]
+        children: dict[tuple[str, str], list[tuple[tuple[str, str], IncludeRouterCall]]] = {}
+        app_roots: list[tuple[str, str]] = []
+
+        for mod in self.modules_by_file.values():
+            for app_var in sorted(mod.fastapi_vars):
+                app_roots.append((mod.module, app_var))
+            for inc in mod.include_calls:
+                child_key = self._resolve_router_ref(mod, inc.router_expr)
+                if child_key is None:
+                    continue
+                parent_key = (mod.module, inc.parent_var)
+                children.setdefault(parent_key, []).append((child_key, inc))
+
+        # Compute inherited mount states for each router key.
+        # State: (prefix_chain, tags, dependencies)
+        mount_states: dict[
+            tuple[str, str],
+            list[tuple[list[str], list[str], list[tuple[str, ast.expr, int]]]],
+        ] = {}
+
+        for root in app_roots:
+            mount_states.setdefault(root, []).append(([], [], []))
+
+        # BFS across include_router edges with cycle guard.
+        queue: deque[
+            tuple[
+                tuple[str, str],
+                list[str],
+                list[str],
+                list[tuple[str, ast.expr, int]],
+                frozenset[tuple[str, str]],
+            ]
+        ] = deque()
+        for root in app_roots:
+            queue.append((root, [], [], [], frozenset([root])))
+
+        while queue:
+            cur_key, prefixes, tags, deps, visited = queue.popleft()
+            for child_key, inc in children.get(cur_key, []):
+                if child_key in visited:
+                    continue
+                child_mod = self.modules_by_name.get(child_key[0])
+                child_router = (
+                    child_mod.router_vars.get(child_key[1]) if child_mod else None
+                )
+                next_prefixes = list(prefixes)
+                if inc.prefix:
+                    next_prefixes.append(inc.prefix)
+                if child_router and child_router.prefix:
+                    next_prefixes.append(child_router.prefix)
+
+                next_tags = list(dict.fromkeys([*tags, *inc.tags, *(child_router.tags if child_router else [])]))
+                next_deps = [*deps, *inc.dependencies, *(child_router.dependencies if child_router else [])]
+                mount_states.setdefault(child_key, []).append(
+                    (next_prefixes, next_tags, next_deps)
+                )
+                queue.append(
+                    (
+                        child_key,
+                        next_prefixes,
+                        next_tags,
+                        next_deps,
+                        visited | {child_key},
+                    )
+                )
+
+        # Fallback for routers not mounted into any FastAPI() instance found in repo.
+        for mod in self.modules_by_file.values():
+            for var_name, rdef in mod.router_vars.items():
+                key = (mod.module, var_name)
+                if key not in mount_states:
+                    prefixes = [rdef.prefix] if rdef.prefix else []
+                    mount_states[key] = [(prefixes, list(rdef.tags), list(rdef.dependencies))]
+
+        seen_route_ids: set[str] = set()
+        for mod in self.modules_by_file.values():
+            for hit in mod.route_hits:
+                key = (hit.module, hit.target_var)
+                states = mount_states.get(key) or [([], [], [])]
+                doc_first = None
+                raw_doc = ast.get_docstring(hit.handler.node)
+                if raw_doc:
+                    first_line = raw_doc.strip().splitlines()[0].strip()
+                    if first_line:
+                        doc_first = first_line
+
+                for prefixes, inherited_tags, inherited_deps in states:
+                    full_path = join_paths([*prefixes, hit.local_path])
+                    combined_tags = list(dict.fromkeys([*inherited_tags, *hit.tags]))
+                    combined_deps = [*inherited_deps, *hit.dependencies]
+
+                    for method in hit.methods:
+                        rid = _short_id(
+                            f"{method}:{full_path}:{hit.file}:{hit.decorator_line}"
+                        )
+                        if rid in seen_route_ids:
+                            continue
+                        seen_route_ids.add(rid)
+                        summary = RouteSummary(
+                            id=rid,
+                            method=method,
+                            path=full_path,
+                            local_path=hit.local_path,
+                            handler_name=hit.handler.name,
+                            file=hit.file,
+                            line=hit.handler.line,
+                            decorator_line=hit.decorator_line,
+                            tags=combined_tags,
+                            summary=doc_first,
+                            github_url=self.github_line_url(
+                                hit.file, hit.decorator_line
+                            ),
+                            prefix_chain=[p for p in prefixes if p],
+                        )
+                        entry = RouteEntry(
+                            summary=summary,
+                            handler=hit.handler,
+                            dependencies=combined_deps,
+                        )
+                        self.routes.append(entry)
+                        self.routes_by_id[rid] = entry
+
+        self.routes.sort(
+            key=lambda r: (
+                r.summary.path,
+                r.summary.method,
+                r.summary.file,
+                r.summary.decorator_line,
+            )
+        )
+
+    def build_summary(self, analysis_id: str, truncated_files: bool = False) -> AnalysisSummary:
+        return AnalysisSummary(
+            analysis_id=analysis_id,
+            repo=self.repo,
+            stats=AnalysisStats(
+                files_total=len(self.files),
+                files_parsed=self.files_parsed,
+                files_skipped=self.files_skipped,
+                routes_found=len(self.routes),
+                truncated_files=truncated_files,
+            ),
+            warnings=self.warnings,
+            routes=[entry.summary for entry in self.routes],
+        )
+
+    def _follow_reexport(self, qualname: str, seen: set[str] | None = None) -> str:
+        seen = seen or set()
+        if qualname in seen or len(seen) > 6:
+            return qualname
+        seen.add(qualname)
+        if qualname in self.functions_by_qualname or qualname in self.classes_by_qualname:
+            return qualname
+        if "." not in qualname:
+            return qualname
+        mod_name, attr = qualname.rsplit(".", 1)
+        mod = self.modules_by_name.get(mod_name)
+        if mod and attr in mod.imports:
+            return self._follow_reexport(mod.imports[attr], seen)
+        return qualname
+
+    def _resolve_dotted_in_module(
+        self, mod: ModuleIndex, dotted: str
+    ) -> tuple[FunctionRecord | ClassRecord | None, str | None]:
+        """Resolve a dotted expression inside `mod` to a repo function/class or external label."""
+        parts = dotted.split(".")
+        head, tail = parts[0], parts[1:]
+
+        if len(parts) == 1:
+            if head in mod.functions:
+                return mod.functions[head], None
+            if head in mod.classes:
+                return mod.classes[head], None
+            if head in mod.imports:
+                target = self._follow_reexport(mod.imports[head])
+                if target in self.functions_by_qualname:
+                    return self.functions_by_qualname[target], None
+                if target in self.classes_by_qualname:
+                    return self.classes_by_qualname[target], None
+                return None, f"External import: {target}"
+            return None, None
+
+        # Multi-part dotted expression: e.g. `catalog.search_books` or `app.services.catalog.search_books`
+        if head in mod.imports:
+            base = mod.imports[head]
+            candidate = self._follow_reexport(".".join([base, *tail]))
+            if candidate in self.functions_by_qualname:
+                return self.functions_by_qualname[candidate], None
+            if candidate in self.classes_by_qualname:
+                return self.classes_by_qualname[candidate], None
+            # Check if `base` is a class in repo and `tail` is a method.
+            resolved_base = self._follow_reexport(base)
+            if resolved_base in self.classes_by_qualname and len(tail) == 1:
+                cls = self.classes_by_qualname[resolved_base]
+                if tail[0] in cls.methods:
+                    return cls.methods[tail[0]], None
+            # Check if base is an external package.
+            if resolved_base.split(".")[0] not in self.modules_by_name and not any(
+                m.startswith(resolved_base.split(".")[0] + ".")
+                for m in self.modules_by_name
+            ):
+                return None, f"External import: {candidate}"
+            return None, None
+
+        # Direct module path starting with `head` (from `import app.services.catalog`).
+        full_candidate = self._follow_reexport(dotted)
+        if full_candidate in self.functions_by_qualname:
+            return self.functions_by_qualname[full_candidate], None
+        if full_candidate in self.classes_by_qualname:
+            return self.classes_by_qualname[full_candidate], None
+        if head in mod.classes and len(tail) == 1:
+            cls = mod.classes[head]
+            if tail[0] in cls.methods:
+                return cls.methods[tail[0]], None
+        return None, None
+
+    def _resolve_annotated_alias(
+        self, mod: ModuleIndex, expr: ast.expr, depth: int = 0
+    ) -> tuple[ModuleIndex, ast.expr] | None:
+        if depth > 4:
+            return None
+        if self._is_annotated_expr(expr, mod):
+            return (mod, expr)
+        if isinstance(expr, ast.Name):
+            if expr.id in mod.annotated_aliases:
+                return (mod, mod.annotated_aliases[expr.id])
+            if expr.id in mod.imports:
+                target = self._follow_reexport(mod.imports[expr.id])
+                if "." in target:
+                    t_mod_name, t_attr = target.rsplit(".", 1)
+                    t_mod = self.modules_by_name.get(t_mod_name)
+                    if t_mod and t_attr in t_mod.annotated_aliases:
+                        return (t_mod, t_mod.annotated_aliases[t_attr])
+        return None
+
+    def _extract_param_dependencies(
+        self, fn: FunctionRecord
+    ) -> list[tuple[str, ast.expr, int]]:
+        mod = self.modules_by_name.get(fn.module)
+        if not mod:
+            return []
+        deps: list[tuple[str, ast.expr, int]] = []
+        args = fn.node.args
+
+        pos_args = [*args.posonlyargs, *args.args]
+        pos_defaults = [None] * (len(pos_args) - len(args.defaults)) + list(
+            args.defaults
+        )
+        pairs: list[tuple[ast.arg, ast.expr | None]] = list(zip(pos_args, pos_defaults))
+        pairs.extend(zip(args.kwonlyargs, args.kw_defaults))
+
+        for arg, default in pairs:
+            # 1) Default `param = Depends(target)` or `param: T = Depends()`
+            if default is not None:
+                call = _is_depends_call(default, mod)
+                if call is not None:
+                    dep_expr = None
+                    if call.args:
+                        dep_expr = call.args[0]
+                    else:
+                        for kw in call.keywords:
+                            if kw.arg == "dependency":
+                                dep_expr = kw.value
+                                break
+                    if dep_expr is None and arg.annotation is not None:
+                        dep_expr = arg.annotation
+                    if dep_expr is not None:
+                        deps.append((mod.module, dep_expr, call.lineno))
+                        continue
+
+            # 2) Annotated metadata: `Annotated[T, Depends(target)]` or imported alias `DbDep`
+            if arg.annotation is not None:
+                resolved_ann = self._resolve_annotated_alias(mod, arg.annotation)
+                if resolved_ann is not None:
+                    ann_mod, ann_expr = resolved_ann
+                    if isinstance(ann_expr, ast.Subscript) and isinstance(
+                        ann_expr.slice, ast.Tuple
+                    ):
+                        for meta in ann_expr.slice.elts[1:]:
+                            call = _is_depends_call(meta, ann_mod)
+                            if call is not None:
+                                dep_expr = call.args[0] if call.args else None
+                                if dep_expr is None:
+                                    for kw in call.keywords:
+                                        if kw.arg == "dependency":
+                                            dep_expr = kw.value
+                                            break
+                                if dep_expr is None and ann_expr.slice.elts:
+                                    dep_expr = ann_expr.slice.elts[0]
+                                if dep_expr is not None:
+                                    deps.append(
+                                        (
+                                            ann_mod.module,
+                                            dep_expr,
+                                            getattr(arg, "lineno", fn.line),
+                                        )
+                                    )
+        return deps
+
+    def _collect_local_types(
+        self, fn: FunctionRecord, mod: ModuleIndex
+    ) -> dict[str, ClassRecord]:
+        local_types: dict[str, ClassRecord] = {}
+        all_args = [
+            *fn.node.args.posonlyargs,
+            *fn.node.args.args,
+            *fn.node.args.kwonlyargs,
+        ]
+        for arg in all_args:
+            if arg.annotation is None:
+                continue
+            ann = arg.annotation
+            if self._is_annotated_expr(ann, mod) and isinstance(ann, ast.Subscript):
+                if isinstance(ann.slice, ast.Tuple) and ann.slice.elts:
+                    ann = ann.slice.elts[0]
+            dotted = _dotted_name(ann)
+            if dotted:
+                sym, _ = self._resolve_dotted_in_module(mod, dotted)
+                if isinstance(sym, ClassRecord):
+                    local_types[arg.arg] = sym
+
+        for stmt in _iter_body_statements(fn.node.body):
+            target_name: str | None = None
+            value: ast.expr | None = None
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                if isinstance(stmt.targets[0], ast.Name):
+                    target_name = stmt.targets[0].id
+                    value = stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                target_name = stmt.target.id
+                value = stmt.value
+            if target_name and isinstance(value, ast.Call):
+                dotted = _dotted_name(value.func)
+                if dotted:
+                    sym, _ = self._resolve_dotted_in_module(mod, dotted)
+                    if isinstance(sym, ClassRecord):
+                        local_types[target_name] = sym
+        return local_types
+
+    def _resolve_call_target(
+        self,
+        caller: FunctionRecord,
+        mod: ModuleIndex,
+        call: ast.Call,
+        local_types: dict[str, ClassRecord],
+    ) -> tuple[FunctionRecord | ClassRecord | None, str | None, str, bool]:
+        """Return (resolved_symbol, unresolved_reason, display_label, should_ignore)."""
+        dotted = _dotted_name(call.func)
+        if not dotted:
+            if isinstance(call.func, ast.Attribute) and isinstance(
+                call.func.value, ast.Call
+            ):
+                return (
+                    None,
+                    "Chained call on unresolved return value",
+                    _expr_label(call.func),
+                    False,
+                )
+            return None, "Dynamic call expression", _expr_label(call.func), False
+
+        parts = dotted.split(".")
+        if len(parts) == 1:
+            name = parts[0]
+            if name in _BUILTIN_NAMES and name not in mod.functions and name not in mod.classes:
+                return None, None, name, True
+            sym, ext_reason = self._resolve_dotted_in_module(mod, name)
+            if sym is not None:
+                return sym, None, sym.name, False
+            if ext_reason:
+                return None, ext_reason, name, False
+            return None, f"Definition not found in repository: {name}", name, False
+
+        head = parts[0]
+        # `self.method(...)` or `cls.method(...)`
+        if head in ("self", "cls") and caller.class_qualname and len(parts) == 2:
+            cls = self.classes_by_qualname.get(caller.class_qualname)
+            if cls and parts[1] in cls.methods:
+                mrec = cls.methods[parts[1]]
+                return mrec, None, f"{cls.name}.{mrec.name}", False
+            return None, f"Unresolved method on {head}: {dotted}", dotted, False
+
+        # Local variable bound to a known repo class: `service.add_book(...)`
+        if head in local_types and len(parts) == 2:
+            cls = local_types[head]
+            if parts[1] in cls.methods:
+                mrec = cls.methods[parts[1]]
+                return mrec, None, f"{cls.name}.{mrec.name}", False
+            return None, f"Method {parts[1]} not found on {cls.name}", dotted, False
+
+        # Direct module / imported symbol call.
+        sym, ext_reason = self._resolve_dotted_in_module(mod, dotted)
+        if sym is not None:
+            label = (
+                f"{sym.class_qualname.split('.')[-1]}.{sym.name}"
+                if isinstance(sym, FunctionRecord) and sym.class_qualname
+                else sym.name
+            )
+            return sym, None, label, False
+        if ext_reason:
+            return None, ext_reason, dotted, False
+
+        # Ignore pure stdlib helper methods when receiver isn't a repo module/class.
+        if parts[-1] in _PURE_STDLIB_METHODS:
+            return None, None, dotted, True
+
+        return None, f"Unresolved attribute call: {dotted}", dotted, False
+
+    def build_route_graph(
+        self, route_id: str, max_depth: int = 4, max_nodes: int = 28
+    ) -> RouteGraph:
+        entry = self.routes_by_id[route_id]
+        handler = entry.handler
+
+        nodes: dict[str, GraphNode] = {}
+        edges: dict[tuple[str, str, str], GraphEdge] = {}
+        edge_order: list[tuple[str, str, str]] = []
+        visited_resolved: set[str] = set()
+        truncated = False
+        truncation_note: str | None = None
+
+        root_id = f"node:{route_id}"
+        nodes[root_id] = GraphNode(
+            id=root_id,
+            label=f"{entry.summary.method} {entry.summary.path}",
+            qualname=handler.qualname,
+            kind="route",
+            resolved=True,
+            depth=0,
+            file=handler.file,
+            line=handler.line,
+            end_line=handler.end_line,
+            github_url=self.github_line_url(handler.file, handler.line),
+            snippet=self.make_snippet(handler.file, handler.line),
+        )
+
+        def add_edge(
+            source_id: str,
+            target_id: str,
+            kind: str,
+            resolved: bool,
+            file_path: str,
+            line: int,
+        ) -> None:
+            key = (source_id, target_id, kind)
+            if key in edges:
+                existing = edges[key]
+                if line not in existing.lines:
+                    existing.lines.append(line)
+                    prefix = "Depends · " if "depends" in kind else ""
+                    existing.label = prefix + ", ".join(f"L{ln}" for ln in existing.lines[:3])
+                    if len(existing.lines) > 3:
+                        existing.label += f" (+{len(existing.lines) - 3})"
+                return
+            prefix = "Depends · " if "depends" in kind else ""
+            edge = GraphEdge(
+                id=f"edge:{_short_id(f'{source_id}->{target_id}:{kind}:{line}')}",
+                source=source_id,
+                target=target_id,
+                kind=kind,  # type: ignore[arg-type]
+                resolved=resolved,
+                file=file_path,
+                line=line,
+                lines=[line],
+                code=self._source_line(file_path, line),
+                label=f"{prefix}L{line}",
+                github_url=self.github_line_url(file_path, line),
+                snippet=self.make_snippet(file_path, line),
+            )
+            edges[key] = edge
+            edge_order.append(key)
+
+        def ensure_resolved_node(
+            sym: FunctionRecord | ClassRecord, kind: str, depth: int
+        ) -> tuple[str, FunctionRecord | None, bool]:
+            # When calling a class constructor, point to `__init__` if present so we can walk it,
+            # otherwise keep the class node.
+            walk_fn: FunctionRecord | None = None
+            if isinstance(sym, ClassRecord):
+                nid = f"fn:{sym.qualname}"
+                label = sym.name
+                node_kind = "class" if kind != "dependency" else "dependency"
+                walk_fn = sym.methods.get("__init__")
+            else:
+                nid = f"fn:{sym.qualname}"
+                label = (
+                    f"{sym.class_qualname.split('.')[-1]}.{sym.name}"
+                    if sym.class_qualname
+                    else sym.name
+                )
+                node_kind = kind
+                walk_fn = sym
+
+            if nid in nodes:
+                return nid, walk_fn, True
+            if len(nodes) >= max_nodes:
+                return nid, None, False
+            nodes[nid] = GraphNode(
+                id=nid,
+                label=label,
+                qualname=sym.qualname,
+                kind=node_kind,  # type: ignore[arg-type]
+                resolved=True,
+                depth=depth,
+                file=sym.file,
+                line=sym.line,
+                end_line=sym.end_line,
+                github_url=self.github_line_url(sym.file, sym.line),
+                snippet=self.make_snippet(sym.file, sym.line),
+            )
+            return nid, walk_fn, True
+
+        def ensure_unresolved_node(
+            label: str, reason: str, depth: int, ref_file: str, ref_line: int
+        ) -> tuple[str, bool]:
+            nid = f"unres:{_short_id(f'{label}:{reason}')}"
+            if nid in nodes:
+                return nid, True
+            if len(nodes) >= max_nodes:
+                return nid, False
+            nodes[nid] = GraphNode(
+                id=nid,
+                label=label,
+                qualname=label,
+                kind="unresolved",
+                resolved=False,
+                depth=depth,
+                reason=reason,
+                file=ref_file,
+                line=ref_line,
+                github_url=self.github_line_url(ref_file, ref_line),
+                snippet=self.make_snippet(ref_file, ref_line),
+            )
+            return nid, True
+
+        def explore(
+            caller_id: str,
+            fn: FunctionRecord,
+            depth: int,
+            extra_deps: list[tuple[str, ast.expr, int]],
+        ) -> None:
+            nonlocal truncated, truncation_note
+            if caller_id in visited_resolved:
+                return
+            visited_resolved.add(caller_id)
+
+            if depth >= max_depth:
+                return
+
+            mod = self.modules_by_name.get(fn.module)
+            if not mod:
+                return
+
+            # 1) Dependencies (`Depends(...)`) attached to router/route or function parameters.
+            all_deps = [*extra_deps, *self._extract_param_dependencies(fn)]
+            for dep_mod_name, dep_expr, dep_line in all_deps:
+                dep_mod = self.modules_by_name.get(dep_mod_name) or mod
+                dotted = _dotted_name(dep_expr)
+                if dotted:
+                    sym, ext_reason = self._resolve_dotted_in_module(dep_mod, dotted)
+                    label = dotted
+                else:
+                    sym, ext_reason = None, "Dynamic dependency expression"
+                    label = _expr_label(dep_expr)
+
+                if sym is not None:
+                    tid, walk_fn, ok = ensure_resolved_node(
+                        sym, "dependency", depth + 1
+                    )
+                    if not ok:
+                        truncated = True
+                        truncation_note = (
+                            f"Graph capped at {max_nodes} nodes for readability."
+                        )
+                        continue
+                    add_edge(
+                        caller_id,
+                        tid,
+                        "depends",
+                        True,
+                        dep_mod.file,
+                        dep_line,
+                    )
+                    if walk_fn is not None:
+                        explore(tid, walk_fn, depth + 1, [])
+                else:
+                    reason = ext_reason or f"Definition not found in repository: {label}"
+                    tid, ok = ensure_unresolved_node(
+                        label, reason, depth + 1, dep_mod.file, dep_line
+                    )
+                    if not ok:
+                        truncated = True
+                        truncation_note = (
+                            f"Graph capped at {max_nodes} nodes for readability."
+                        )
+                        continue
+                    add_edge(
+                        caller_id,
+                        tid,
+                        "unresolved_depends",
+                        False,
+                        dep_mod.file,
+                        dep_line,
+                    )
+
+            # 2) Direct calls in function body in source-line order.
+            local_types = self._collect_local_types(fn, mod)
+            for stmt in _iter_body_statements(fn.node.body):
+                for call in _iter_expr_calls_in_order(stmt):
+                    if _is_depends_call(call, mod) is not None:
+                        continue
+                    sym, unres_reason, label, ignore = self._resolve_call_target(
+                        fn, mod, call, local_types
+                    )
+                    if ignore:
+                        continue
+                    call_line = getattr(call, "lineno", fn.line)
+                    if sym is not None:
+                        tid, walk_fn, ok = ensure_resolved_node(
+                            sym, "function", depth + 1
+                        )
+                        if not ok:
+                            truncated = True
+                            truncation_note = (
+                                f"Graph capped at {max_nodes} nodes for readability."
+                            )
+                            continue
+                        add_edge(caller_id, tid, "call", True, fn.file, call_line)
+                        if walk_fn is not None:
+                            explore(tid, walk_fn, depth + 1, [])
+                    else:
+                        reason = unres_reason or "Unresolved call"
+                        tid, ok = ensure_unresolved_node(
+                            label, reason, depth + 1, fn.file, call_line
+                        )
+                        if not ok:
+                            truncated = True
+                            truncation_note = (
+                                f"Graph capped at {max_nodes} nodes for readability."
+                            )
+                            continue
+                        add_edge(
+                            caller_id,
+                            tid,
+                            "unresolved_call",
+                            False,
+                            fn.file,
+                            call_line,
+                        )
+
+        explore(root_id, handler, 0, entry.dependencies)
+
+        # Preserve BFS-ish / insertion order for nodes and source-line insertion order for edges.
+        return RouteGraph(
+            route_id=route_id,
+            nodes=list(nodes.values()),
+            edges=[edges[k] for k in edge_order],
+            truncated=truncated,
+            truncation_note=truncation_note,
+        )

@@ -1,0 +1,62 @@
+"""FastAPI web application serving the Atlas UI and analysis endpoints."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from atlas.github import AtlasError
+from atlas.models import AnalysisSummary, RouteDetail
+from atlas.service import AnalysisService
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+class AnalyzeRequest(BaseModel):
+    """Payload accepted by POST /api/analyze."""
+
+    url: str = Field(..., min_length=1, max_length=500)
+
+
+def create_app(service: AnalysisService | None = None) -> FastAPI:
+    """Build and configure the Atlas FastAPI application."""
+    svc = service or AnalysisService()
+    app = FastAPI(title="Atlas", version="0.1.0")
+
+    @app.exception_handler(AtlasError)
+    async def handle_atlas_error(_request: Request, exc: AtlasError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": exc.code, "detail": exc.message},
+        )
+
+    @app.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/api/analyze", response_model=AnalysisSummary)
+    async def analyze(payload: AnalyzeRequest) -> AnalysisSummary:
+        return svc.analyze_github_url(payload.url)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/routes/{route_id}",
+        response_model=RouteDetail,
+    )
+    async def route_detail(analysis_id: str, route_id: str) -> RouteDetail:
+        return svc.get_route_detail(analysis_id, route_id)
+
+    if STATIC_DIR.exists():
+        app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/")
+    async def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    return app
+
+
+app = create_app()

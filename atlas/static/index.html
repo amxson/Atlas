@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Atlas — FastAPI Route & Call Graph Explorer</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">A</span>
+        <div>
+          <h1>Atlas</h1>
+          <p class="subtitle">Static FastAPI route &amp; call-graph explorer</p>
+        </div>
+      </div>
+
+      <form id="analyze-form" class="intake-form" novalidate>
+        <label class="sr-only" for="repo-url-input">Public GitHub repository URL</label>
+        <input
+          id="repo-url-input"
+          type="url"
+          name="url"
+          placeholder="https://github.com/owner/repo"
+          autocomplete="off"
+          spellcheck="false"
+          required
+        />
+        <button id="analyze-btn" type="submit" class="btn-primary">Analyze</button>
+        <button
+          id="sample-btn"
+          type="button"
+          class="btn-secondary"
+          title="Fill a sample public FastAPI repository URL"
+        >
+          Sample repo
+        </button>
+      </form>
+    </header>
+
+    <div id="error-banner" class="error-banner" role="alert" hidden>
+      <span id="error-text"></span>
+      <button id="error-dismiss" type="button" class="btn-ghost" aria-label="Dismiss error">
+        Dismiss
+      </button>
+    </div>
+
+    <section id="repo-bar" class="repo-bar" hidden>
+      <div class="repo-meta">
+        <a id="repo-link" href="#" target="_blank" rel="noopener noreferrer"></a>
+        <span id="repo-ref" class="pill"></span>
+        <span id="repo-stats" class="muted"></span>
+      </div>
+      <details id="warnings-box" class="warnings-box" hidden>
+        <summary id="warnings-summary"></summary>
+        <ul id="warnings-list"></ul>
+      </details>
+    </section>
+
+    <nav id="mobile-tabs" class="mobile-tabs" aria-label="Explorer sections" hidden>
+      <button type="button" class="tab-btn is-active" data-tab="routes">Routes</button>
+      <button type="button" class="tab-btn" data-tab="graph">Graph</button>
+      <button type="button" class="tab-btn" data-tab="lesson">Lesson</button>
+    </nav>
+
+    <main id="empty-state" class="empty-state">
+      <div class="empty-card">
+        <h2>Explore any public FastAPI repo without running its code</h2>
+        <p>
+          Paste a public GitHub URL above. Atlas downloads a bounded text archive in memory,
+          parses Python with <code>ast</code>, lists FastAPI routes, and traces dependencies and
+          direct calls with source lines.
+        </p>
+        <ul class="empty-points">
+          <li>Every edge points to the exact file and line number that supports it.</li>
+          <li>External or dynamic calls are clearly marked as <strong>Unresolved</strong>.</li>
+          <li>Nothing from the target repository is imported or executed.</li>
+        </ul>
+      </div>
+    </main>
+
+    <main id="workspace" class="workspace" hidden>
+      <aside id="routes-panel" class="panel routes-panel" data-panel="routes">
+        <div class="panel-header">
+          <h2>Routes</h2>
+          <span id="routes-count" class="pill">0</span>
+        </div>
+        <div class="filter-wrap">
+          <label class="sr-only" for="route-filter">Filter routes</label>
+          <input
+            id="route-filter"
+            type="search"
+            placeholder="Filter by path, method, or file…"
+            autocomplete="off"
+          />
+        </div>
+        <ul id="route-list" class="route-list"></ul>
+      </aside>
+
+      <section id="graph-panel" class="panel graph-panel" data-panel="graph">
+        <div class="panel-header graph-header">
+          <div class="active-route-title">
+            <span id="active-method" class="method-badge"></span>
+            <code id="active-path"></code>
+          </div>
+          <div class="graph-controls">
+            <button id="zoom-out-btn" type="button" class="btn-icon" title="Zoom out">−</button>
+            <span id="zoom-label" class="zoom-label">100%</span>
+            <button id="zoom-in-btn" type="button" class="btn-icon" title="Zoom in">+</button>
+            <button id="zoom-fit-btn" type="button" class="btn-ghost">Fit</button>
+            <button id="orient-btn" type="button" class="btn-ghost">Vertical</button>
+          </div>
+        </div>
+
+        <div class="legend-strip">
+          <span class="legend-item"><i class="dot dot-route"></i>Route</span>
+          <span class="legend-item"><i class="dot dot-depends"></i>Depends</span>
+          <span class="legend-item"><i class="dot dot-call"></i>Call</span>
+          <span class="legend-item"><i class="dot dot-unresolved"></i>Unresolved</span>
+          <span id="graph-truncated-note" class="truncated-note" hidden></span>
+        </div>
+
+        <div id="graph-svg-wrap" class="graph-svg-wrap"></div>
+
+        <section id="evidence-card" class="evidence-card">
+          <div class="evidence-head">
+            <div>
+              <span id="evidence-kind" class="pill">Source</span>
+              <strong id="evidence-title">Select a node or edge</strong>
+            </div>
+            <a
+              id="evidence-github-link"
+              class="github-link"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+              hidden
+            >
+              Open on GitHub ↗
+            </a>
+          </div>
+          <p id="evidence-meta" class="muted"></p>
+          <div id="evidence-reason" class="unresolved-callout" hidden></div>
+          <pre id="evidence-code" class="code-block"></pre>
+        </section>
+      </section>
+
+      <aside id="lesson-panel" class="panel lesson-panel" data-panel="lesson">
+        <div class="panel-header">
+          <h2>Lesson</h2>
+          <div class="lesson-nav">
+            <button id="lesson-prev" type="button" class="btn-ghost">Prev</button>
+            <span id="lesson-counter" class="muted">0 / 0</span>
+            <button id="lesson-next" type="button" class="btn-ghost">Next</button>
+          </div>
+        </div>
+
+        <div id="lesson-detail" class="lesson-detail">
+          <span id="lesson-kind-pill" class="pill">Step</span>
+          <h3 id="lesson-step-title">Select a route</h3>
+          <p id="lesson-step-summary"></p>
+          <div id="lesson-unresolved-box" class="unresolved-callout" hidden></div>
+          <div id="lesson-snippet-wrap" class="lesson-snippet-wrap" hidden>
+            <div class="lesson-snippet-head">
+              <span id="lesson-snippet-loc" class="muted"></span>
+              <a
+                id="lesson-github-link"
+                class="github-link"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                hidden
+              >
+                Open on GitHub ↗
+              </a>
+            </div>
+            <pre id="lesson-snippet-code" class="code-block"></pre>
+          </div>
+        </div>
+
+        <ol id="lesson-steps" class="lesson-steps"></ol>
+      </aside>
+    </main>
+
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

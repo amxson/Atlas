@@ -1,0 +1,110 @@
+"""API integration tests using FastAPI TestClient and mocked GitHub transport."""
+
+import io
+from pathlib import Path
+import zipfile
+
+from fastapi.testclient import TestClient
+import httpx
+
+from atlas.app import create_app
+from atlas.github import (
+    RepoNotFoundError,
+    RepoTooLargeError,
+    UpstreamTimeoutError,
+    fetch_public_repo,
+)
+from atlas.service import AnalysisService
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "bookstore_api"
+
+
+def _fixture_zip_bytes() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(FIXTURE_DIR.rglob("*.py")):
+            rel = path.relative_to(FIXTURE_DIR).as_posix()
+            zf.writestr(f"bookstore-main/{rel}", path.read_text(encoding="utf-8"))
+    return buf.getvalue()
+
+
+def test_health_and_static_assets():
+    app = create_app(AnalysisService())
+    client = TestClient(app)
+
+    assert client.get("/api/health").json() == {"status": "ok"}
+
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Atlas" in home.text
+
+    assert client.get("/static/app.js").status_code == 200
+    assert client.get("/static/graph.js").status_code == 200
+    assert client.get("/static/layout.js").status_code == 200
+    assert client.get("/static/styles.css").status_code == 200
+
+
+def test_analyze_and_route_detail_flow():
+    zip_bytes = _fixture_zip_bytes()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "api.github.com" in str(request.url):
+            return httpx.Response(200, json={"private": False, "default_branch": "main"})
+        return httpx.Response(200, content=zip_bytes)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    service = AnalysisService(
+        fetcher=lambda target: fetch_public_repo(target, client=http_client)
+    )
+    app = create_app(service)
+    client = TestClient(app)
+
+    res = client.post(
+        "/api/analyze", json={"url": "https://github.com/example/bookstore"}
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["stats"]["routes_found"] == 7
+
+    get_book = next(
+        r for r in data["routes"] if r["path"] == "/api/v1/books/{book_id}"
+    )
+    detail_res = client.get(
+        f"/api/analyses/{data['analysis_id']}/routes/{get_book['id']}"
+    )
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert len(detail["graph"]["nodes"]) >= 6
+    assert len(detail["graph"]["edges"]) >= 5
+    assert len(detail["lesson"]) >= 5
+    assert any(not n["resolved"] for n in detail["graph"]["nodes"])
+
+
+def test_api_error_responses():
+    def failing_fetcher(target):
+        if target.repo == "missing":
+            raise RepoNotFoundError("Repository not found or private.")
+        if target.repo == "timeout":
+            raise UpstreamTimeoutError("Timed out contacting GitHub.")
+        if target.repo == "huge":
+            raise RepoTooLargeError("Archive exceeds 15 MB limit.")
+        raise AssertionError("unexpected")
+
+    app = create_app(AnalysisService(fetcher=failing_fetcher))
+    client = TestClient(app)
+
+    bad = client.post("/api/analyze", json={"url": "https://gitlab.com/a/b"})
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "invalid_github_url"
+
+    missing = client.post("/api/analyze", json={"url": "https://github.com/a/missing"})
+    assert missing.status_code == 404
+
+    timed = client.post("/api/analyze", json={"url": "https://github.com/a/timeout"})
+    assert timed.status_code == 504
+
+    huge = client.post("/api/analyze", json={"url": "https://github.com/a/huge"})
+    assert huge.status_code == 413
+
+    unknown_analysis = client.get("/api/analyses/nope/routes/nope")
+    assert unknown_analysis.status_code == 404

@@ -1,0 +1,478 @@
+import { GraphRenderer } from "./graph.js";
+
+const SAMPLE_REPO_URL = "https://github.com/testdrivenio/fastapi-crud-async";
+
+const els = {
+  form: document.getElementById("analyze-form"),
+  urlInput: document.getElementById("repo-url-input"),
+  analyzeBtn: document.getElementById("analyze-btn"),
+  sampleBtn: document.getElementById("sample-btn"),
+  errorBanner: document.getElementById("error-banner"),
+  errorText: document.getElementById("error-text"),
+  errorDismiss: document.getElementById("error-dismiss"),
+  repoBar: document.getElementById("repo-bar"),
+  repoLink: document.getElementById("repo-link"),
+  repoRef: document.getElementById("repo-ref"),
+  repoStats: document.getElementById("repo-stats"),
+  warningsBox: document.getElementById("warnings-box"),
+  warningsSummary: document.getElementById("warnings-summary"),
+  warningsList: document.getElementById("warnings-list"),
+  mobileTabs: document.getElementById("mobile-tabs"),
+  emptyState: document.getElementById("empty-state"),
+  workspace: document.getElementById("workspace"),
+  routesPanel: document.getElementById("routes-panel"),
+  graphPanel: document.getElementById("graph-panel"),
+  lessonPanel: document.getElementById("lesson-panel"),
+  routesCount: document.getElementById("routes-count"),
+  routeFilter: document.getElementById("route-filter"),
+  routeList: document.getElementById("route-list"),
+  activeMethod: document.getElementById("active-method"),
+  activePath: document.getElementById("active-path"),
+  zoomOutBtn: document.getElementById("zoom-out-btn"),
+  zoomInBtn: document.getElementById("zoom-in-btn"),
+  zoomFitBtn: document.getElementById("zoom-fit-btn"),
+  zoomLabel: document.getElementById("zoom-label"),
+  orientBtn: document.getElementById("orient-btn"),
+  graphTruncatedNote: document.getElementById("graph-truncated-note"),
+  graphWrap: document.getElementById("graph-svg-wrap"),
+  evidenceKind: document.getElementById("evidence-kind"),
+  evidenceTitle: document.getElementById("evidence-title"),
+  evidenceGithubLink: document.getElementById("evidence-github-link"),
+  evidenceMeta: document.getElementById("evidence-meta"),
+  evidenceReason: document.getElementById("evidence-reason"),
+  evidenceCode: document.getElementById("evidence-code"),
+  lessonPrev: document.getElementById("lesson-prev"),
+  lessonNext: document.getElementById("lesson-next"),
+  lessonCounter: document.getElementById("lesson-counter"),
+  lessonKindPill: document.getElementById("lesson-kind-pill"),
+  lessonStepTitle: document.getElementById("lesson-step-title"),
+  lessonStepSummary: document.getElementById("lesson-step-summary"),
+  lessonUnresolvedBox: document.getElementById("lesson-unresolved-box"),
+  lessonSnippetWrap: document.getElementById("lesson-snippet-wrap"),
+  lessonSnippetLoc: document.getElementById("lesson-snippet-loc"),
+  lessonGithubLink: document.getElementById("lesson-github-link"),
+  lessonSnippetCode: document.getElementById("lesson-snippet-code"),
+  lessonSteps: document.getElementById("lesson-steps"),
+};
+
+const state = {
+  analysis: null,
+  selectedRouteId: null,
+  routeDetail: null,
+  stepIndex: 0,
+  orientation: window.innerWidth <= 860 ? "vertical" : "horizontal",
+  userPinnedOrientation: false,
+  mobileTab: "routes",
+};
+
+const renderer = new GraphRenderer(els.graphWrap, {
+  onSelectNode: (node) => showNodeEvidence(node),
+  onSelectEdge: (edge) => showEdgeEvidence(edge),
+  onZoomChange: (scale) => {
+    els.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+  },
+});
+
+function showError(message) {
+  els.errorText.textContent = message;
+  els.errorBanner.hidden = false;
+}
+
+function clearError() {
+  els.errorBanner.hidden = true;
+  els.errorText.textContent = "";
+}
+
+function setLoading(loading) {
+  els.analyzeBtn.disabled = loading;
+  els.analyzeBtn.textContent = loading ? "Analyzing…" : "Analyze";
+}
+
+function setMobileTab(tab) {
+  state.mobileTab = tab;
+  for (const btn of els.mobileTabs.querySelectorAll(".tab-btn")) {
+    btn.classList.toggle("is-active", btn.dataset.tab === tab);
+  }
+  els.routesPanel.classList.toggle("is-mobile-active", tab === "routes");
+  els.graphPanel.classList.toggle("is-mobile-active", tab === "graph");
+  els.lessonPanel.classList.toggle("is-mobile-active", tab === "lesson");
+  if (tab === "graph" && state.routeDetail) {
+    requestAnimationFrame(() => renderer.fitToContainer());
+  }
+}
+
+function updateOrientButton() {
+  els.orientBtn.textContent =
+    state.orientation === "horizontal" ? "Vertical" : "Horizontal";
+}
+
+function renderCodeSnippet(preEl, snippet) {
+  preEl.innerHTML = "";
+  if (!snippet || !Array.isArray(snippet.lines) || snippet.lines.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "code-line";
+    empty.textContent = "Source snippet unavailable.";
+    preEl.appendChild(empty);
+    return;
+  }
+  for (const line of snippet.lines) {
+    const row = document.createElement("div");
+    row.className = "code-line";
+    if (line.num === snippet.highlight_line) {
+      row.classList.add("is-highlight");
+    }
+    const numSpan = document.createElement("span");
+    numSpan.className = "code-num";
+    numSpan.textContent = String(line.num);
+    const textSpan = document.createElement("span");
+    textSpan.textContent = line.text;
+    row.appendChild(numSpan);
+    row.appendChild(textSpan);
+    preEl.appendChild(row);
+  }
+}
+
+function showNodeEvidence(node) {
+  renderer.setSelection({ nodeId: node.id, edgeId: null });
+  els.evidenceKind.textContent = node.resolved ? node.kind.toUpperCase() : "UNRESOLVED";
+  els.evidenceTitle.textContent = node.label;
+  els.evidenceMeta.textContent = node.file
+    ? `${node.file}:${node.line || 1} (${node.qualname})`
+    : node.qualname;
+
+  if (!node.resolved && node.reason) {
+    els.evidenceReason.textContent = node.reason;
+    els.evidenceReason.hidden = false;
+  } else {
+    els.evidenceReason.hidden = true;
+  }
+
+  if (node.github_url) {
+    els.evidenceGithubLink.href = node.github_url;
+    els.evidenceGithubLink.hidden = false;
+  } else {
+    els.evidenceGithubLink.hidden = true;
+  }
+
+  renderCodeSnippet(els.evidenceCode, node.snippet);
+}
+
+function showEdgeEvidence(edge) {
+  renderer.setSelection({ nodeId: edge.target, edgeId: edge.id });
+  els.evidenceKind.textContent = edge.resolved
+    ? edge.kind === "depends"
+      ? "DEPENDS"
+      : "CALL EDGE"
+    : "UNRESOLVED EDGE";
+  els.evidenceTitle.textContent = `${edge.label} · ${edge.code || "call"}`;
+  const linesStr = edge.lines && edge.lines.length > 1 ? ` (lines ${edge.lines.join(", ")})` : "";
+  els.evidenceMeta.textContent = `${edge.file}:${edge.line}${linesStr}`;
+
+  const targetNode = state.routeDetail?.graph?.nodes?.find((n) => n.id === edge.target);
+  if (!edge.resolved && targetNode?.reason) {
+    els.evidenceReason.textContent = targetNode.reason;
+    els.evidenceReason.hidden = false;
+  } else {
+    els.evidenceReason.hidden = true;
+  }
+
+  if (edge.github_url) {
+    els.evidenceGithubLink.href = edge.github_url;
+    els.evidenceGithubLink.hidden = false;
+  } else {
+    els.evidenceGithubLink.hidden = true;
+  }
+
+  renderCodeSnippet(els.evidenceCode, edge.snippet);
+}
+
+function renderRoutesList() {
+  const routes = state.analysis?.routes || [];
+  const q = (els.routeFilter.value || "").trim().toLowerCase();
+  const filtered = q
+    ? routes.filter(
+        (r) =>
+          r.path.toLowerCase().includes(q) ||
+          r.method.toLowerCase().includes(q) ||
+          r.handler_name.toLowerCase().includes(q) ||
+          r.file.toLowerCase().includes(q)
+      )
+    : routes;
+
+  els.routesCount.textContent = String(filtered.length);
+  els.routeList.innerHTML = "";
+
+  for (const route of filtered) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "route-item-btn";
+    if (route.id === state.selectedRouteId) {
+      btn.classList.add("is-active");
+    }
+
+    const top = document.createElement("div");
+    top.className = "route-row-top";
+    const badge = document.createElement("span");
+    badge.className = `method-badge method-${route.method}`;
+    badge.textContent = route.method;
+    const pathSpan = document.createElement("span");
+    pathSpan.className = "route-path-text";
+    pathSpan.textContent = route.path;
+    top.appendChild(badge);
+    top.appendChild(pathSpan);
+
+    const sub = document.createElement("div");
+    sub.className = "route-sub";
+    sub.textContent = `${route.handler_name} · ${route.file}:${route.decorator_line}`;
+
+    btn.appendChild(top);
+    btn.appendChild(sub);
+    btn.addEventListener("click", () => selectRoute(route.id, { switchMobileTab: true }));
+    li.appendChild(btn);
+    els.routeList.appendChild(li);
+  }
+}
+
+function renderLessonStep(index) {
+  const steps = state.routeDetail?.lesson || [];
+  if (steps.length === 0) {
+    els.lessonCounter.textContent = "0 / 0";
+    els.lessonPrev.disabled = true;
+    els.lessonNext.disabled = true;
+    return;
+  }
+
+  const clamped = Math.max(0, Math.min(index, steps.length - 1));
+  state.stepIndex = clamped;
+  const step = steps[clamped];
+
+  els.lessonCounter.textContent = `${clamped + 1} / ${steps.length}`;
+  els.lessonPrev.disabled = clamped === 0;
+  els.lessonNext.disabled = clamped === steps.length - 1;
+
+  els.lessonKindPill.textContent = step.kind.toUpperCase();
+  els.lessonStepTitle.textContent = step.title;
+  els.lessonStepSummary.textContent = step.summary;
+
+  if (step.unresolved_reason) {
+    els.lessonUnresolvedBox.textContent = step.unresolved_reason;
+    els.lessonUnresolvedBox.hidden = false;
+  } else {
+    els.lessonUnresolvedBox.hidden = true;
+  }
+
+  const snippet = step.call_snippet || step.target_snippet;
+  if (snippet) {
+    els.lessonSnippetWrap.hidden = false;
+    els.lessonSnippetLoc.textContent = `${snippet.file}:${snippet.highlight_line}`;
+    renderCodeSnippet(els.lessonSnippetCode, snippet);
+    if (step.github_url || snippet.github_url) {
+      els.lessonGithubLink.href = step.github_url || snippet.github_url;
+      els.lessonGithubLink.hidden = false;
+    } else {
+      els.lessonGithubLink.hidden = true;
+    }
+  } else {
+    els.lessonSnippetWrap.hidden = true;
+  }
+
+  for (const btn of els.lessonSteps.querySelectorAll(".lesson-step-btn")) {
+    btn.classList.toggle("is-active", Number(btn.dataset.stepIndex) === clamped);
+  }
+
+  // Sync graph selection & evidence panel with active lesson step.
+  const edge = step.edge_id
+    ? state.routeDetail.graph.edges.find((e) => e.id === step.edge_id)
+    : null;
+  const node = state.routeDetail.graph.nodes.find((n) => n.id === step.node_id);
+
+  if (edge) {
+    showEdgeEvidence(edge);
+  } else if (node) {
+    showNodeEvidence(node);
+  }
+}
+
+function renderLessonList() {
+  const steps = state.routeDetail?.lesson || [];
+  els.lessonSteps.innerHTML = "";
+  steps.forEach((step, idx) => {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.stepIndex = String(idx);
+    btn.className = `lesson-step-btn ${step.kind === "unresolved" ? "is-unresolved" : ""}`;
+
+    const idxSpan = document.createElement("span");
+    idxSpan.className = "step-idx";
+    idxSpan.textContent = String(step.index);
+
+    const body = document.createElement("span");
+    body.className = "step-body";
+    const title = document.createElement("span");
+    title.className = "step-title";
+    title.textContent = step.title;
+    const meta = document.createElement("span");
+    meta.className = "step-meta";
+    meta.textContent = step.file ? `${step.file}:${step.line || ""}` : step.kind;
+    body.appendChild(title);
+    body.appendChild(meta);
+
+    btn.appendChild(idxSpan);
+    btn.appendChild(body);
+    btn.addEventListener("click", () => renderLessonStep(idx));
+    li.appendChild(btn);
+    els.lessonSteps.appendChild(li);
+  });
+}
+
+async function selectRoute(routeId, { switchMobileTab = false } = {}) {
+  if (!state.analysis) return;
+  state.selectedRouteId = routeId;
+  renderRoutesList();
+  clearError();
+
+  try {
+    const res = await fetch(
+      `/api/analyses/${encodeURIComponent(state.analysis.analysis_id)}/routes/${encodeURIComponent(routeId)}`
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      showError(data.detail || "Could not load route graph.");
+      return;
+    }
+
+    state.routeDetail = data;
+    els.activeMethod.className = `method-badge method-${data.route.method}`;
+    els.activeMethod.textContent = data.route.method;
+    els.activePath.textContent = data.route.path;
+
+    if (data.graph.truncated && data.graph.truncation_note) {
+      els.graphTruncatedNote.textContent = data.graph.truncation_note;
+      els.graphTruncatedNote.hidden = false;
+    } else {
+      els.graphTruncatedNote.hidden = true;
+    }
+
+    if (switchMobileTab && window.innerWidth <= 860) {
+      setMobileTab("graph");
+    }
+
+    renderer.setGraph(data.graph, state.orientation);
+    renderLessonList();
+    renderLessonStep(0);
+  } catch (err) {
+    showError(`Failed loading route details: ${err.message}`);
+  }
+}
+
+async function handleAnalyze(url) {
+  clearError();
+  setLoading(true);
+  try {
+    const res = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showError(data.detail || "Unable to analyze repository.");
+      return;
+    }
+
+    state.analysis = data;
+    state.selectedRouteId = null;
+    state.routeDetail = null;
+
+    els.emptyState.hidden = true;
+    els.repoBar.hidden = false;
+    els.mobileTabs.hidden = false;
+    els.workspace.hidden = false;
+
+    els.repoLink.href = data.repo.html_url;
+    els.repoLink.textContent = `${data.repo.owner}/${data.repo.repo}`;
+    els.repoRef.textContent = `@ ${data.repo.ref}`;
+    els.repoStats.textContent = `${data.stats.files_parsed} Python files parsed · ${data.stats.routes_found} routes found`;
+
+    if (data.warnings && data.warnings.length > 0) {
+      els.warningsBox.hidden = false;
+      els.warningsSummary.textContent = `${data.warnings.length} notice(s)`;
+      els.warningsList.innerHTML = "";
+      for (const w of data.warnings) {
+        const li = document.createElement("li");
+        li.textContent = w;
+        els.warningsList.appendChild(li);
+      }
+    } else {
+      els.warningsBox.hidden = true;
+    }
+
+    renderRoutesList();
+    if (data.routes.length > 0) {
+      await selectRoute(data.routes[0].id);
+    }
+    if (window.innerWidth <= 860) {
+      setMobileTab("routes");
+    }
+  } catch (err) {
+    showError(`Network error contacting Atlas server: ${err.message}`);
+  } finally {
+    setLoading(false);
+  }
+}
+
+els.form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const url = els.urlInput.value.trim();
+  if (!url) {
+    showError("Enter a public GitHub repository URL.");
+    return;
+  }
+  handleAnalyze(url);
+});
+
+els.sampleBtn.addEventListener("click", () => {
+  els.urlInput.value = SAMPLE_REPO_URL;
+  handleAnalyze(SAMPLE_REPO_URL);
+});
+
+els.errorDismiss.addEventListener("click", clearError);
+els.routeFilter.addEventListener("input", renderRoutesList);
+
+els.zoomInBtn.addEventListener("click", () => renderer.zoomBy(1.18));
+els.zoomOutBtn.addEventListener("click", () => renderer.zoomBy(0.84));
+els.zoomFitBtn.addEventListener("click", () => renderer.fitToContainer());
+els.orientBtn.addEventListener("click", () => {
+  state.userPinnedOrientation = true;
+  state.orientation =
+    state.orientation === "horizontal" ? "vertical" : "horizontal";
+  updateOrientButton();
+  renderer.setOrientation(state.orientation);
+});
+
+window.addEventListener("resize", () => {
+  if (!state.userPinnedOrientation) {
+    const nextOrient = window.innerWidth <= 860 ? "vertical" : "horizontal";
+    if (nextOrient !== state.orientation) {
+      state.orientation = nextOrient;
+      updateOrientButton();
+      if (state.routeDetail) {
+        renderer.setOrientation(state.orientation);
+      }
+    }
+  } else if (state.routeDetail) {
+    renderer.fitToContainer();
+  }
+});
+
+els.lessonPrev.addEventListener("click", () => renderLessonStep(state.stepIndex - 1));
+els.lessonNext.addEventListener("click", () => renderLessonStep(state.stepIndex + 1));
+
+for (const btn of els.mobileTabs.querySelectorAll(".tab-btn")) {
+  btn.addEventListener("click", () => setMobileTab(btn.dataset.tab));
+}
+
+updateOrientButton();
+setMobileTab("routes");

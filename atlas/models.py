@@ -1,0 +1,138 @@
+"""Pydantic data models shared across the analyzer, lesson builder, and HTTP API."""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class SourceLine(BaseModel):
+    """One line of repository source code."""
+
+    num: int
+    text: str
+
+
+class SourceSnippet(BaseModel):
+    """A contextual slice of source code highlighting a specific line."""
+
+    file: str
+    start_line: int
+    highlight_line: int
+    lines: list[SourceLine]
+    github_url: str | None = None
+
+
+class RepoMetadata(BaseModel):
+    """Normalized metadata for the analyzed repository."""
+
+    owner: str
+    repo: str
+    ref: str
+    html_url: str
+    source_type: Literal["github", "local"] = "github"
+
+
+class AnalysisStats(BaseModel):
+    """Counts recorded during repository intake and AST parsing."""
+
+    files_total: int
+    files_parsed: int
+    files_skipped: int
+    routes_found: int
+    truncated_files: bool = False
+
+
+class RouteSummary(BaseModel):
+    """Summary of one discovered FastAPI route."""
+
+    id: str
+    method: str
+    path: str
+    local_path: str
+    handler_name: str
+    file: str
+    line: int
+    decorator_line: int
+    tags: list[str] = Field(default_factory=list)
+    summary: str | None = None
+    github_url: str | None = None
+    prefix_chain: list[str] = Field(default_factory=list)
+
+
+class GraphNode(BaseModel):
+    """A node in a route's dependency and call graph."""
+
+    id: str
+    label: str
+    qualname: str
+    kind: Literal["route", "dependency", "function", "class", "unresolved"]
+    resolved: bool
+    depth: int
+    file: str | None = None
+    line: int | None = None
+    end_line: int | None = None
+    reason: str | None = None
+    github_url: str | None = None
+    snippet: SourceSnippet | None = None
+
+
+class GraphEdge(BaseModel):
+    """A directed dependency or call edge backed by source line evidence."""
+
+    id: str
+    source: str
+    target: str
+    kind: Literal["depends", "call", "unresolved_depends", "unresolved_call"]
+    resolved: bool
+    file: str
+    line: int
+    lines: list[int] = Field(default_factory=list)
+    code: str
+    label: str
+    github_url: str | None = None
+    snippet: SourceSnippet | None = None
+
+
+class RouteGraph(BaseModel):
+    """Bounded graph of dependencies and calls starting from a single route."""
+
+    route_id: str
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    truncated: bool = False
+    truncation_note: str | None = None
+
+
+class LessonStep(BaseModel):
+    """One deterministic walkthrough step derived from a route graph."""
+
+    index: int
+    title: str
+    kind: Literal["entry", "dependency", "call", "unresolved"]
+    summary: str
+    node_id: str
+    edge_id: str | None = None
+    file: str | None = None
+    line: int | None = None
+    github_url: str | None = None
+    call_snippet: SourceSnippet | None = None
+    target_snippet: SourceSnippet | None = None
+    unresolved_reason: str | None = None
+
+
+class RouteDetail(BaseModel):
+    """Full payload returned when a user selects a route."""
+
+    route: RouteSummary
+    graph: RouteGraph
+    lesson: list[LessonStep]
+
+
+class AnalysisSummary(BaseModel):
+    """Top-level analysis response listing detected FastAPI routes."""
+
+    analysis_id: str
+    repo: RepoMetadata
+    stats: AnalysisStats
+    warnings: list[str] = Field(default_factory=list)
+    routes: list[RouteSummary]

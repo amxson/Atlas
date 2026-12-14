@@ -1,0 +1,226 @@
+"""Unit tests for the static AST FastAPI analyzer."""
+
+from pathlib import Path
+
+from atlas.analyzer import RepositoryAnalyzer
+from atlas.models import RepoMetadata
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "bookstore_api"
+
+
+def _load_fixture_files() -> dict[str, str]:
+    files: dict[str, str] = {}
+    for path in sorted(FIXTURE_DIR.rglob("*.py")):
+        rel = path.relative_to(FIXTURE_DIR).as_posix()
+        files[rel] = path.read_text(encoding="utf-8")
+    return files
+
+
+def _github_meta() -> RepoMetadata:
+    return RepoMetadata(
+        owner="example",
+        repo="bookstore-api",
+        ref="main",
+        html_url="https://github.com/example/bookstore-api",
+        source_type="github",
+    )
+
+
+def test_discover_routes_from_bookstore_fixture():
+    analyzer = RepositoryAnalyzer(_load_fixture_files(), _github_meta())
+    summary = analyzer.build_summary("test-id")
+
+    assert summary.stats.files_parsed == 8
+    assert summary.stats.files_skipped == 0
+    assert any("dynamic route path" in w.lower() for w in summary.warnings)
+
+    route_pairs = {(r.method, r.path) for r in summary.routes}
+    assert route_pairs == {
+        ("GET", "/health"),
+        ("GET", "/api/v1/books"),
+        ("GET", "/api/v1/books/{book_id}"),
+        ("POST", "/api/v1/books"),
+        ("GET", "/api/v1/books/stats"),
+        ("HEAD", "/api/v1/books/stats"),
+        ("GET", "/api/v1/books/nested/literal"),
+    }
+
+    get_book = next(r for r in summary.routes if r.path == "/api/v1/books/{book_id}")
+    assert get_book.handler_name == "get_book"
+    assert get_book.file == "app/routers/books.py"
+    assert get_book.prefix_chain == ["/api/v1", "/books"]
+    assert get_book.tags == ["books"]
+    assert get_book.github_url == (
+        f"https://github.com/example/bookstore-api/blob/main/app/routers/books.py#L{get_book.decorator_line}"
+    )
+
+
+def test_route_graph_resolves_depends_calls_and_unresolved_links():
+    files = _load_fixture_files()
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("test-id")
+
+    get_book = next(r for r in summary.routes if r.path == "/api/v1/books/{book_id}")
+    graph = analyzer.build_route_graph(get_book.id)
+
+    labels = {n.label: n for n in graph.nodes}
+    assert "GET /api/v1/books/{book_id}" in labels
+    assert "require_api_key" in labels
+    assert "get_db" in labels
+    assert "fetch_book" in labels
+    assert "format_book" in labels
+    assert "normalize_isbn" in labels
+    assert "HTTPException" in labels
+    assert "open_session" in labels
+    assert "db.execute" in labels
+
+    # Check resolved vs unresolved classification.
+    assert labels["get_db"].resolved is True
+    assert labels["get_db"].kind == "dependency"
+    assert labels["fetch_book"].resolved is True
+    assert labels["open_session"].resolved is False
+    assert labels["open_session"].kind == "unresolved"
+    assert labels["db.execute"].resolved is False
+    assert labels["HTTPException"].resolved is False
+    assert "External import" in (labels["HTTPException"].reason or "")
+
+    # Verify edge line numbers match actual source lines in fixture files.
+    for edge in graph.edges:
+        src_lines = files[edge.file].splitlines()
+        actual_line = src_lines[edge.line - 1].strip()
+        assert edge.code == actual_line
+        assert edge.snippet is not None
+        assert edge.snippet.highlight_line == edge.line
+        assert edge.github_url == (
+            f"https://github.com/example/bookstore-api/blob/main/{edge.file}#L{edge.line}"
+        )
+
+
+def test_route_graph_tracks_local_class_instance_methods():
+    analyzer = RepositoryAnalyzer(_load_fixture_files(), _github_meta())
+    summary = analyzer.build_summary("test-id")
+    create_book = next(
+        r for r in summary.routes if r.method == "POST" and r.path == "/api/v1/books"
+    )
+    graph = analyzer.build_route_graph(create_book.id)
+    node_labels = {n.label for n in graph.nodes}
+    assert "CatalogService" in node_labels
+    assert "CatalogService.add_book" in node_labels
+    assert "CatalogService._persist" in node_labels
+    assert "normalize_isbn" in node_labels
+    assert "self.db.execute" in node_labels
+
+
+def test_syntax_error_and_recursion_cycle_and_bounds():
+    files = {
+        "broken.py": "def nope(:\n    pass\n",
+        "main.py": """
+from fastapi import FastAPI
+
+app = FastAPI()
+
+def ping(n: int):
+    if n > 0:
+        return pong(n - 1)
+    return 0
+
+def pong(n: int):
+    return ping(n)
+
+@app.get("/cycle")
+def run_cycle():
+    return ping(3)
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("cycle-id")
+
+    assert summary.stats.files_total == 2
+    assert summary.stats.files_parsed == 1
+    assert summary.stats.files_skipped == 1
+    assert any("syntax error" in w.lower() for w in summary.warnings)
+    assert len(summary.routes) == 1
+
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    labels = {n.label for n in graph.nodes}
+    assert {"GET /cycle", "ping", "pong"} <= labels
+    # Cycle edge from pong -> ping must exist without infinite recursion.
+    edge_pairs = {(e.source, e.target) for e in graph.edges}
+    assert ("fn:main.pong", "fn:main.ping") in edge_pairs
+
+
+def test_src_layout_relative_imports_and_chained_routers():
+    files = {
+        "src/svc/__init__.py": "",
+        "src/svc/main.py": """
+from fastapi import FastAPI
+from .api.v1 import api_router
+
+def create_app():
+    app = FastAPI()
+    app.include_router(api_router, prefix="/api")
+    return app
+""",
+        "src/svc/api/__init__.py": "",
+        "src/svc/api/v1.py": """
+from fastapi import APIRouter
+from .items import router as items_router
+
+api_router = APIRouter(prefix="/v1")
+api_router.include_router(items_router, prefix="/items")
+""",
+        "src/svc/api/items.py": """
+from fastapi import APIRouter
+
+router = APIRouter()
+
+def helper():
+    return external_call()
+
+@router.get("/{item_id}")
+async def read_item(item_id: str):
+    return helper()
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("src-id")
+    assert len(summary.routes) == 1
+    route = summary.routes[0]
+    assert route.path == "/api/v1/items/{item_id}"
+    assert route.prefix_chain == ["/api", "/v1", "/items"]
+
+    graph = analyzer.build_route_graph(route.id)
+    assert {n.label for n in graph.nodes} == {
+        "GET /api/v1/items/{item_id}",
+        "helper",
+        "external_call",
+    }
+
+
+def test_conditional_include_router_and_chained_call_reason():
+    files = {
+        "main.py": """
+from fastapi import APIRouter, FastAPI
+
+app = FastAPI()
+api = APIRouter(prefix="/api")
+dev_router = APIRouter(prefix="/dev")
+
+@dev_router.get("/ping")
+def dev_ping():
+    return db.query().filter().all()
+
+if True:
+    api.include_router(dev_router)
+app.include_router(api)
+"""
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("cond-id")
+    assert len(summary.routes) == 1
+    assert summary.routes[0].path == "/api/dev/ping"
+
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    reasons = [n.reason for n in graph.nodes if not n.resolved]
+    assert any("Chained call on unresolved return value" in (r or "") for r in reasons)
+
