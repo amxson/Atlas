@@ -18,6 +18,8 @@ const els = {
   warningsSummary: document.getElementById("warnings-summary"),
   warningsList: document.getElementById("warnings-list"),
   mobileTabs: document.getElementById("mobile-tabs"),
+  tabRoutesCount: document.getElementById("tab-routes-count"),
+  tabLessonCount: document.getElementById("tab-lesson-count"),
   emptyState: document.getElementById("empty-state"),
   workspace: document.getElementById("workspace"),
   routesPanel: document.getElementById("routes-panel"),
@@ -25,6 +27,7 @@ const els = {
   lessonPanel: document.getElementById("lesson-panel"),
   routesCount: document.getElementById("routes-count"),
   routeFilter: document.getElementById("route-filter"),
+  routeFilterClear: document.getElementById("route-filter-clear"),
   routeList: document.getElementById("route-list"),
   activeMethod: document.getElementById("active-method"),
   activePath: document.getElementById("active-path"),
@@ -104,6 +107,10 @@ function setMobileTab(tab) {
 function updateOrientButton() {
   els.orientBtn.textContent =
     state.orientation === "horizontal" ? "Vertical" : "Horizontal";
+}
+
+function syncFilterClearButton() {
+  els.routeFilterClear.hidden = els.routeFilter.value.trim().length === 0;
 }
 
 function renderCodeSnippet(preEl, snippet) {
@@ -188,7 +195,10 @@ function showEdgeEvidence(edge) {
 
 function renderRoutesList() {
   const routes = state.analysis?.routes || [];
-  const q = (els.routeFilter.value || "").trim().toLowerCase();
+  const rawQuery = els.routeFilter.value || "";
+  const q = rawQuery.trim().toLowerCase();
+  syncFilterClearButton();
+
   const filtered = q
     ? routes.filter(
         (r) =>
@@ -200,7 +210,28 @@ function renderRoutesList() {
     : routes;
 
   els.routesCount.textContent = String(filtered.length);
+  els.tabRoutesCount.textContent = String(filtered.length);
   els.routeList.innerHTML = "";
+
+  if (routes.length > 0 && filtered.length === 0) {
+    const emptyLi = document.createElement("li");
+    emptyLi.className = "route-empty-state";
+    const msg = document.createElement("p");
+    msg.textContent = `No routes match "${rawQuery.trim()}".`;
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn-secondary";
+    clearBtn.textContent = "Clear filter";
+    clearBtn.addEventListener("click", () => {
+      els.routeFilter.value = "";
+      renderRoutesList();
+      els.routeFilter.focus();
+    });
+    emptyLi.appendChild(msg);
+    emptyLi.appendChild(clearBtn);
+    els.routeList.appendChild(emptyLi);
+    return;
+  }
 
   for (const route of filtered) {
     const li = document.createElement("li");
@@ -236,6 +267,7 @@ function renderRoutesList() {
 
 function renderLessonStep(index) {
   const steps = state.routeDetail?.lesson || [];
+  els.tabLessonCount.textContent = String(steps.length);
   if (steps.length === 0) {
     els.lessonCounter.textContent = "0 / 0";
     els.lessonPrev.disabled = true;
@@ -385,6 +417,7 @@ async function handleAnalyze(url) {
     state.analysis = data;
     state.selectedRouteId = null;
     state.routeDetail = null;
+    els.routeFilter.value = "";
 
     els.emptyState.hidden = true;
     els.repoBar.hidden = false;
@@ -440,6 +473,11 @@ els.sampleBtn.addEventListener("click", () => {
 
 els.errorDismiss.addEventListener("click", clearError);
 els.routeFilter.addEventListener("input", renderRoutesList);
+els.routeFilterClear.addEventListener("click", () => {
+  els.routeFilter.value = "";
+  renderRoutesList();
+  els.routeFilter.focus();
+});
 
 els.zoomInBtn.addEventListener("click", () => renderer.zoomBy(1.18));
 els.zoomOutBtn.addEventListener("click", () => renderer.zoomBy(0.84));

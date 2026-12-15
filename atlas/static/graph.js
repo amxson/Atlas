@@ -52,10 +52,10 @@ export class GraphRenderer {
     });
 
     const defs = createSvgEl("defs");
-    defs.appendChild(this._makeArrow("arrow-resolved", "#64748b"));
+    defs.appendChild(this._makeArrow("arrow-resolved", "#625b52"));
     defs.appendChild(this._makeArrow("arrow-depends", "#0f766e"));
-    defs.appendChild(this._makeArrow("arrow-unresolved", "#d97706"));
-    defs.appendChild(this._makeArrow("arrow-active", "#2563eb"));
+    defs.appendChild(this._makeArrow("arrow-unresolved", "#b45309"));
+    defs.appendChild(this._makeArrow("arrow-active", "#c2410c"));
     this.svg.appendChild(defs);
 
     this.viewport = createSvgEl("g", { class: "svg-viewport" });
@@ -280,8 +280,19 @@ export class GraphRenderer {
         createSvgEl("rect", {
           width: node.width,
           height: node.height,
-          rx: 10,
+          rx: 6,
           class: "node-box",
+        })
+      );
+
+      group.appendChild(
+        createSvgEl("rect", {
+          x: 1,
+          y: 1,
+          width: node.width - 2,
+          height: 3.5,
+          rx: 2,
+          class: "node-accent",
         })
       );
 

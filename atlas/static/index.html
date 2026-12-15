@@ -3,36 +3,49 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Atlas — FastAPI Route & Call Graph Explorer</title>
+    <title>Atlas — FastAPI Route &amp; Call Graph Explorer</title>
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark">A</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+            <circle cx="6.5" cy="14" r="3" stroke="currentColor" stroke-width="2" />
+            <circle cx="21.5" cy="7.5" r="2.5" stroke="#c2410c" stroke-width="2" />
+            <circle cx="21.5" cy="20.5" r="2.5" stroke="currentColor" stroke-width="2" stroke-dasharray="2.5 2" />
+            <path d="M9.5 13 L19 8.3 M9.5 15 L19 19.7" stroke="currentColor" stroke-width="1.6" />
+          </svg>
+        </span>
         <div>
-          <h1>Atlas</h1>
-          <p class="subtitle">Static FastAPI route &amp; call-graph explorer</p>
+          <div class="brand-title-row">
+            <h1>Atlas</h1>
+            <span class="brand-tag">STATIC AST</span>
+          </div>
+          <p class="subtitle">FastAPI route &amp; call-graph cartography</p>
         </div>
       </div>
 
       <form id="analyze-form" class="intake-form" novalidate>
         <label class="sr-only" for="repo-url-input">Public GitHub repository URL</label>
-        <input
-          id="repo-url-input"
-          type="url"
-          name="url"
-          placeholder="https://github.com/owner/repo"
-          autocomplete="off"
-          spellcheck="false"
-          required
-        />
+        <div class="url-field">
+          <span class="url-prefix" aria-hidden="true">repo://</span>
+          <input
+            id="repo-url-input"
+            type="url"
+            name="url"
+            placeholder="https://github.com/owner/repo"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+        </div>
         <button id="analyze-btn" type="submit" class="btn-primary">Analyze</button>
         <button
           id="sample-btn"
           type="button"
           class="btn-secondary"
-          title="Fill a sample public FastAPI repository URL"
+          title="Load sample public FastAPI repository"
         >
           Sample repo
         </button>
@@ -49,7 +62,7 @@
     <section id="repo-bar" class="repo-bar" hidden>
       <div class="repo-meta">
         <a id="repo-link" href="#" target="_blank" rel="noopener noreferrer"></a>
-        <span id="repo-ref" class="pill"></span>
+        <span id="repo-ref" class="pill mono-pill"></span>
         <span id="repo-stats" class="muted"></span>
       </div>
       <details id="warnings-box" class="warnings-box" hidden>
@@ -59,24 +72,35 @@
     </section>
 
     <nav id="mobile-tabs" class="mobile-tabs" aria-label="Explorer sections" hidden>
-      <button type="button" class="tab-btn is-active" data-tab="routes">Routes</button>
+      <button type="button" class="tab-btn is-active" data-tab="routes">
+        Routes <span id="tab-routes-count" class="tab-count">0</span>
+      </button>
       <button type="button" class="tab-btn" data-tab="graph">Graph</button>
-      <button type="button" class="tab-btn" data-tab="lesson">Lesson</button>
+      <button type="button" class="tab-btn" data-tab="lesson">
+        Lesson <span id="tab-lesson-count" class="tab-count">0</span>
+      </button>
     </nav>
 
     <main id="empty-state" class="empty-state">
       <div class="empty-card">
-        <h2>Explore any public FastAPI repo without running its code</h2>
-        <p>
-          Paste a public GitHub URL above. Atlas downloads a bounded text archive in memory,
-          parses Python with <code>ast</code>, lists FastAPI routes, and traces dependencies and
-          direct calls with source lines.
+        <div class="empty-eyebrow">TEXT-ONLY FASTAPI INSPECTOR</div>
+        <h2>Map routes, dependencies, and call edges without executing a single line.</h2>
+        <p class="empty-lead">
+          Paste any public GitHub repository URL above. Atlas downloads a bounded source archive in
+          memory and traces how each FastAPI endpoint flows through dependencies and helpers.
         </p>
-        <ul class="empty-points">
-          <li>Every edge points to the exact file and line number that supports it.</li>
-          <li>External or dynamic calls are clearly marked as <strong>Unresolved</strong>.</li>
-          <li>Nothing from the target repository is imported or executed.</li>
-        </ul>
+        <div class="spec-grid">
+          <div class="spec-cell">
+            <span class="spec-num">01</span>
+            <h3>Source-backed edges</h3>
+            <p>Every graph link and walkthrough step ties directly to its exact file and line number.</p>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-num">02</span>
+            <h3>Honest gaps</h3>
+            <p>External imports, dynamic calls, and unannotated attributes are marked <strong>Unresolved</strong>.</p>
+          </div>
+        </div>
       </div>
     </main>
 
@@ -84,16 +108,26 @@
       <aside id="routes-panel" class="panel routes-panel" data-panel="routes">
         <div class="panel-header">
           <h2>Routes</h2>
-          <span id="routes-count" class="pill">0</span>
+          <span id="routes-count" class="pill mono-pill">0</span>
         </div>
         <div class="filter-wrap">
           <label class="sr-only" for="route-filter">Filter routes</label>
           <input
             id="route-filter"
             type="search"
-            placeholder="Filter by path, method, or file…"
+            placeholder="Filter path, method, or file…"
             autocomplete="off"
           />
+          <button
+            id="route-filter-clear"
+            type="button"
+            class="filter-clear-btn"
+            title="Clear filter"
+            aria-label="Clear route filter"
+            hidden
+          >
+            Clear
+          </button>
         </div>
         <ul id="route-list" class="route-list"></ul>
       </aside>
@@ -126,7 +160,7 @@
         <section id="evidence-card" class="evidence-card">
           <div class="evidence-head">
             <div>
-              <span id="evidence-kind" class="pill">Source</span>
+              <span id="evidence-kind" class="pill mono-pill">SOURCE</span>
               <strong id="evidence-title">Select a node or edge</strong>
             </div>
             <a
@@ -140,7 +174,7 @@
               Open on GitHub ↗
             </a>
           </div>
-          <p id="evidence-meta" class="muted"></p>
+          <p id="evidence-meta" class="muted mono-meta"></p>
           <div id="evidence-reason" class="unresolved-callout" hidden></div>
           <pre id="evidence-code" class="code-block"></pre>
         </section>
@@ -148,22 +182,22 @@
 
       <aside id="lesson-panel" class="panel lesson-panel" data-panel="lesson">
         <div class="panel-header">
-          <h2>Lesson</h2>
+          <h2>Walkthrough</h2>
           <div class="lesson-nav">
             <button id="lesson-prev" type="button" class="btn-ghost">Prev</button>
-            <span id="lesson-counter" class="muted">0 / 0</span>
+            <span id="lesson-counter" class="muted mono-meta">0 / 0</span>
             <button id="lesson-next" type="button" class="btn-ghost">Next</button>
           </div>
         </div>
 
         <div id="lesson-detail" class="lesson-detail">
-          <span id="lesson-kind-pill" class="pill">Step</span>
+          <span id="lesson-kind-pill" class="pill mono-pill">STEP</span>
           <h3 id="lesson-step-title">Select a route</h3>
           <p id="lesson-step-summary"></p>
           <div id="lesson-unresolved-box" class="unresolved-callout" hidden></div>
           <div id="lesson-snippet-wrap" class="lesson-snippet-wrap" hidden>
             <div class="lesson-snippet-head">
-              <span id="lesson-snippet-loc" class="muted"></span>
+              <span id="lesson-snippet-loc" class="muted mono-meta"></span>
               <a
                 id="lesson-github-link"
                 class="github-link"
