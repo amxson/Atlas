@@ -200,6 +200,21 @@ def _dotted_name(expr: ast.expr) -> str | None:
     return None
 
 
+def _is_pure_literal_receiver(expr: ast.expr) -> bool:
+    if isinstance(
+        expr,
+        (ast.Constant, ast.JoinedStr, ast.List, ast.Dict, ast.Set, ast.Tuple),
+    ):
+        return True
+    if (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Attribute)
+        and expr.func.attr in _PURE_STDLIB_METHODS
+    ):
+        return _is_pure_literal_receiver(expr.func.value)
+    return False
+
+
 def _expr_label(expr: ast.expr) -> str:
     dotted = _dotted_name(expr)
     if dotted:
@@ -1141,6 +1156,12 @@ class RepositoryAnalyzer:
         """Return (resolved_symbol, unresolved_reason, display_label, should_ignore)."""
         dotted = _dotted_name(call.func)
         if not dotted:
+            if (
+                isinstance(call.func, ast.Attribute)
+                and call.func.attr in _PURE_STDLIB_METHODS
+                and _is_pure_literal_receiver(call.func.value)
+            ):
+                return None, None, _expr_label(call.func), True
             if isinstance(call.func, ast.Attribute) and isinstance(
                 call.func.value, ast.Call
             ):

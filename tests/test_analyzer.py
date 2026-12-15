@@ -224,3 +224,35 @@ app.include_router(api)
     reasons = [n.reason for n in graph.nodes if not n.resolved]
     assert any("Chained call on unresolved return value" in (r or "") for r in reasons)
 
+
+def test_literal_string_and_container_methods_are_ignored():
+    files = {
+        "main.py": """
+from fastapi import FastAPI
+
+app = FastAPI()
+
+class ArticleNotFound(Exception):
+    pass
+
+@app.delete("/articles/{slug}")
+def delete_article(slug: str):
+    msg = "article with slug {0} does not exist".format(slug)
+    joined = ", ".join(["a", "b"]).strip()
+    if not slug:
+        raise ArticleNotFound(msg)
+    return {"slug": joined, "ok": external_delete(slug)}
+"""
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("lit-id")
+    assert len(summary.routes) == 1
+
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    labels = {n.label for n in graph.nodes}
+    assert "ArticleNotFound" in labels
+    assert "external_delete" in labels
+    assert not any(".format" in lbl or ".join" in lbl or ".strip" in lbl for lbl in labels)
+    assert not any(n.reason == "Dynamic call expression" for n in graph.nodes)
+
+
