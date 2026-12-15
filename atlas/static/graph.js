@@ -146,7 +146,7 @@ export class GraphRenderer {
   }
 
   zoomBy(factor) {
-    const next = Math.min(2.2, Math.max(0.2, this.scale * factor));
+    const next = Math.min(2.2, Math.max(0.15, this.scale * factor));
     this.scale = next;
     this._applyTransform();
     this.onZoomChange(this.scale);
@@ -155,11 +155,12 @@ export class GraphRenderer {
   fitToContainer() {
     if (!this.layout) return;
     const rect = this.container.getBoundingClientRect();
-    const availW = Math.max(280, rect.width || 640);
-    const availH = Math.max(240, rect.height || 360);
+    const availW = Math.max(280, Math.round(rect.width) || 640);
+    const availH = Math.max(240, Math.round(rect.height) || 360);
+    this.svg.setAttribute("viewBox", `0 0 ${availW} ${availH}`);
     const scaleX = (availW - 24) / Math.max(1, this.layout.width);
     const scaleY = (availH - 24) / Math.max(1, this.layout.height);
-    const fitScale = Math.min(1.05, Math.max(0.2, Math.min(scaleX, scaleY)));
+    const fitScale = Math.min(1.05, Math.max(0.15, Math.min(scaleX, scaleY)));
     this.scale = fitScale;
     this.tx = Math.max(8, (availW - this.layout.width * fitScale) / 2);
     this.ty = Math.max(8, (availH - this.layout.height * fitScale) / 2);

@@ -813,6 +813,6 @@ button:disabled {
     max-height: none;
   }
   .graph-svg-wrap {
-    height: 320px;
+    height: 400px;
   }
 }

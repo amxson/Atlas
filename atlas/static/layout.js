@@ -8,7 +8,8 @@ const NODE_HEIGHT = 64;
 const HORIZ_GAP_X = 112;
 const HORIZ_GAP_Y = 34;
 const VERT_GAP_X = 36;
-const VERT_GAP_Y = 76;
+const VERT_GAP_Y = 72;
+const VERT_SUBROW_GAP_Y = 28;
 const PADDING = 40;
 
 /**
@@ -16,9 +17,14 @@ const PADDING = 40;
  * @param {object} graph - RouteGraph payload { nodes, edges }
  * @param {object} [options]
  * @param {"horizontal"|"vertical"} [options.orientation="horizontal"]
+ * @param {number} [options.maxPerRow=2] - Max nodes per sub-row in vertical mode
  */
 export function computeGraphLayout(graph, options = {}) {
   const orientation = options.orientation === "vertical" ? "vertical" : "horizontal";
+  const maxPerRow =
+    Number.isInteger(options.maxPerRow) && options.maxPerRow >= 1
+      ? options.maxPerRow
+      : 2;
   const rawNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
   const rawEdges = Array.isArray(graph?.edges) ? graph.edges : [];
 
@@ -34,14 +40,12 @@ export function computeGraphLayout(graph, options = {}) {
 
   // Group nodes by layer (using analyzer depth, falling back to 0).
   const layerMap = new Map();
-  const nodeById = new Map();
   for (const n of rawNodes) {
     const depth = Number.isInteger(n.depth) && n.depth >= 0 ? n.depth : 0;
     if (!layerMap.has(depth)) {
       layerMap.set(depth, []);
     }
     layerMap.get(depth).push(n);
-    nodeById.set(n.id, n);
   }
 
   const depths = Array.from(layerMap.keys()).sort((a, b) => a - b);
@@ -69,11 +73,11 @@ export function computeGraphLayout(graph, options = {}) {
     bucket.forEach((n, idx) => orderIndex.set(n.id, idx));
   }
 
-  const maxPerLayer = Math.max(...depths.map((d) => layerMap.get(d).length));
   const positionedNodes = [];
   const posById = new Map();
 
   if (orientation === "horizontal") {
+    const maxPerLayer = Math.max(...depths.map((d) => layerMap.get(d).length));
     const totalContentHeight =
       maxPerLayer * NODE_HEIGHT + Math.max(0, maxPerLayer - 1) * HORIZ_GAP_Y;
     for (let colIdx = 0; colIdx < depths.length; colIdx += 1) {
@@ -102,41 +106,65 @@ export function computeGraphLayout(graph, options = {}) {
       depths.length * NODE_WIDTH +
       Math.max(0, depths.length - 1) * HORIZ_GAP_X;
     const height = PADDING * 2 + totalContentHeight;
-    const positionedEdges = routeEdges(rawEdges, posById, orientation);
+    const positionedEdges = routeEdges(rawEdges, posById, positionedNodes, orientation, width);
     return { width, height, orientation, nodes: positionedNodes, edges: positionedEdges };
   }
 
-  // Vertical orientation (top-to-bottom, mobile-friendly).
+  // Vertical orientation (top-to-bottom, wrapped into compact sub-rows for mobile).
+  const layerSubRows = depths.map((d) => chunkArray(layerMap.get(d), maxPerRow));
+  const maxCols = Math.max(
+    1,
+    ...layerSubRows.flatMap((rows) => rows.map((r) => r.length))
+  );
   const totalContentWidth =
-    maxPerLayer * NODE_WIDTH + Math.max(0, maxPerLayer - 1) * VERT_GAP_X;
-  for (let rowIdx = 0; rowIdx < depths.length; rowIdx += 1) {
-    const bucket = layerMap.get(depths[rowIdx]);
-    const rowWidth =
-      bucket.length * NODE_WIDTH + Math.max(0, bucket.length - 1) * VERT_GAP_X;
-    const startX = PADDING + (totalContentWidth - rowWidth) / 2;
-    const y = PADDING + rowIdx * (NODE_HEIGHT + VERT_GAP_Y);
+    maxCols * NODE_WIDTH + Math.max(0, maxCols - 1) * VERT_GAP_X;
 
-    bucket.forEach((node, colIdx) => {
-      const x = startX + colIdx * (NODE_WIDTH + VERT_GAP_X);
-      const placed = {
-        ...node,
-        x,
-        y,
-        width: NODE_WIDTH,
-        height: NODE_HEIGHT,
-      };
-      positionedNodes.push(placed);
-      posById.set(node.id, placed);
-    });
+  let curY = PADDING;
+  for (let layerIdx = 0; layerIdx < layerSubRows.length; layerIdx += 1) {
+    const subRows = layerSubRows[layerIdx];
+    for (let subIdx = 0; subIdx < subRows.length; subIdx += 1) {
+      const row = subRows[subIdx];
+      const rowWidth =
+        row.length * NODE_WIDTH + Math.max(0, row.length - 1) * VERT_GAP_X;
+      const startX = PADDING + (totalContentWidth - rowWidth) / 2;
+
+      row.forEach((node, colIdx) => {
+        const x = startX + colIdx * (NODE_WIDTH + VERT_GAP_X);
+        const placed = {
+          ...node,
+          x,
+          y: curY,
+          width: NODE_WIDTH,
+          height: NODE_HEIGHT,
+          subRow: subIdx,
+          colInSubRow: colIdx,
+        };
+        positionedNodes.push(placed);
+        posById.set(node.id, placed);
+      });
+
+      curY += NODE_HEIGHT;
+      if (subIdx < subRows.length - 1) {
+        curY += VERT_SUBROW_GAP_Y;
+      }
+    }
+    if (layerIdx < layerSubRows.length - 1) {
+      curY += VERT_GAP_Y;
+    }
   }
 
   const width = PADDING * 2 + totalContentWidth;
-  const height =
-    PADDING * 2 +
-    depths.length * NODE_HEIGHT +
-    Math.max(0, depths.length - 1) * VERT_GAP_Y;
-  const positionedEdges = routeEdges(rawEdges, posById, orientation);
+  const height = curY + PADDING;
+  const positionedEdges = routeEdges(rawEdges, posById, positionedNodes, orientation, width);
   return { width, height, orientation, nodes: positionedNodes, edges: positionedEdges };
+}
+
+function chunkArray(items, size) {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
 }
 
 function averageParentRank(parentIds, orderIndex) {
@@ -152,7 +180,20 @@ function averageParentRank(parentIds, orderIndex) {
   return count > 0 ? sum / count : Number.MAX_SAFE_INTEGER;
 }
 
-function routeEdges(rawEdges, posById, orientation) {
+function hasVerticalBlocker(src, dst, allNodes, xMin, xMax) {
+  const topY = src.y + src.height - 2;
+  const bottomY = dst.y + 2;
+  if (bottomY <= topY) return false;
+  for (const n of allNodes) {
+    if (n.id === src.id || n.id === dst.id) continue;
+    const overlapsY = n.y + n.height > topY && n.y < bottomY;
+    const overlapsX = n.x + n.width >= xMin && n.x <= xMax;
+    if (overlapsY && overlapsX) return true;
+  }
+  return false;
+}
+
+function routeEdges(rawEdges, posById, allNodes, orientation, canvasWidth) {
   const out = [];
   const labelSlots = new Map();
 
@@ -202,17 +243,39 @@ function routeEdges(rawEdges, posById, orientation) {
         const y1 = src.y + src.height;
         const x2 = dst.x + dst.width / 2;
         const y2 = dst.y;
-        const dy = Math.max(32, (y2 - y1) * 0.5);
-        pathD = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
-        labelX = (x1 + x2) / 2;
-        labelY = (y1 + y2) / 2;
+        const blocked = hasVerticalBlocker(
+          src,
+          dst,
+          allNodes,
+          Math.min(x1, x2) - 10,
+          Math.max(x1, x2) + 10
+        );
+        if (!blocked) {
+          const dy = Math.max(32, (y2 - y1) * 0.5);
+          pathD = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+          labelX = (x1 + x2) / 2;
+          labelY = (y1 + y2) / 2;
+        } else {
+          // Route wrapped sub-row edge smoothly along the nearer outer side.
+          const goLeft = x2 <= canvasWidth / 2;
+          const sx = goLeft ? src.x : src.x + src.width;
+          const sy = src.y + src.height * 0.72;
+          const ex = goLeft ? dst.x : dst.x + dst.width;
+          const ey = dst.y + dst.height * 0.45;
+          const gutterX = goLeft
+            ? Math.max(14, PADDING - 22)
+            : Math.min(canvasWidth - 14, canvasWidth - PADDING + 22);
+          pathD = `M ${sx} ${sy} C ${gutterX} ${sy}, ${gutterX} ${ey}, ${ex} ${ey}`;
+          labelX = goLeft ? Math.min(sx, ex) - 6 : Math.max(sx, ex) + 6;
+          labelY = ey - 10;
+        }
       } else {
         // Back-edge in vertical mode: arc out to the right.
         const x1 = src.x + src.width;
         const y1 = src.y + src.height / 2;
         const x2 = dst.x + dst.width;
         const y2 = dst.y + dst.height / 2;
-        const archX = Math.max(x1, x2) + 46;
+        const archX = Math.min(canvasWidth - 10, Math.max(x1, x2) + 34);
         pathD = `M ${x1} ${y1} C ${archX} ${y1}, ${archX} ${y2}, ${x2} ${y2}`;
         labelX = archX - 10;
         labelY = (y1 + y2) / 2;

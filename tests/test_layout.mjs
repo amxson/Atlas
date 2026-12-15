@@ -73,3 +73,43 @@ test("computeGraphLayout handles cycles and self-loops cleanly", () => {
   assert.equal(layout.edges.length, 3);
   assert.ok(layout.edges.every((e) => e.pathD.includes("C ")));
 });
+
+test("computeGraphLayout wraps wide vertical layers to keep mobile width bounded", () => {
+  const nodes = [
+    { id: "r", depth: 0, label: "PUT /notes/{id}" },
+    { id: "c1", depth: 1, label: "crud.get" },
+    { id: "c2", depth: 1, label: "HTTPException" },
+    { id: "c3", depth: 1, label: "crud.put" },
+  ];
+  const edges = [
+    { id: "e1", source: "r", target: "c1", label: "L38" },
+    { id: "e2", source: "r", target: "c2", label: "L40" },
+    { id: "e3", source: "r", target: "c3", label: "L42" },
+  ];
+  for (let i = 0; i < 7; i += 1) {
+    const id = `leaf-${i}`;
+    nodes.push({ id, depth: 2, label: `leaf_${i}` });
+    edges.push({
+      id: `el-${i}`,
+      source: i < 3 ? "c1" : "c3",
+      target: id,
+      label: `L${10 + i}`,
+    });
+  }
+
+  const layout = computeGraphLayout({ nodes, edges }, { orientation: "vertical" });
+  assert.equal(layout.nodes.length, 11);
+  assert.equal(layout.edges.length, 10);
+  // Bounded to at most 2 columns wide: 2*40 + 2*224 + 36 = 564.
+  assert.ok(layout.width <= 564, `Expected wrapped width <= 564, got ${layout.width}`);
+
+  for (let i = 0; i < layout.nodes.length; i += 1) {
+    for (let j = i + 1; j < layout.nodes.length; j += 1) {
+      assert.equal(boxesOverlap(layout.nodes[i], layout.nodes[j]), false);
+    }
+  }
+  for (const edge of layout.edges) {
+    assert.ok(edge.pathD.startsWith("M "));
+    assert.ok(Number.isFinite(edge.labelX) && Number.isFinite(edge.labelY));
+  }
+});
