@@ -256,3 +256,92 @@ def delete_article(slug: str):
     assert not any(n.reason == "Dynamic call expression" for n in graph.nodes)
 
 
+def test_dependency_factory_closure_and_ifexp_and_callable_class():
+    files = {
+        "main.py": """
+from fastapi import Depends, FastAPI, Security
+from fastapi.security import OAuth2PasswordBearer
+
+app = FastAPI()
+
+
+def get_conn():
+    return open_conn()
+
+
+def get_repo(repo_cls):
+    def _get_repo(conn=Depends(get_conn)):
+        return repo_cls(conn)
+
+    return _get_repo
+
+
+class CustomHeader:
+    def __init__(self, name: str):
+        self.name = name
+
+    async def __call__(self):
+        return read_header()
+
+
+def _auth_req(hdr=Security(CustomHeader(name="X-Key"))):
+    return hdr
+
+
+def _auth_opt(token=Depends(OAuth2PasswordBearer(tokenUrl="/token"))):
+    return token
+
+
+def get_auth(required: bool = True):
+    return _auth_req if required else _auth_opt
+
+
+class BookRepo:
+    pass
+
+
+@app.get("/items")
+def list_items(
+    repo=Depends(get_repo(BookRepo)),
+    user=Depends(get_auth(required=False)),
+):
+    return {"ok": True}
+"""
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("dep-factory-id")
+    assert len(summary.routes) == 1
+
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    nodes_by_label = {n.label: n for n in graph.nodes}
+
+    assert "get_repo" in nodes_by_label
+    assert "_get_repo" in nodes_by_label
+    assert "get_conn" in nodes_by_label
+    assert "get_auth" in nodes_by_label
+    assert "_auth_req" in nodes_by_label
+    assert "_auth_opt" in nodes_by_label
+    assert "CustomHeader.__call__" in nodes_by_label
+    assert "OAuth2PasswordBearer(tokenUrl='/token')" in nodes_by_label
+
+    assert nodes_by_label["get_repo"].kind == "dependency"
+    assert nodes_by_label["_get_repo"].kind == "dependency"
+    assert nodes_by_label["CustomHeader.__call__"].resolved is True
+    assert nodes_by_label["CustomHeader.__call__"].kind == "dependency"
+
+    ext_oauth = nodes_by_label["OAuth2PasswordBearer(tokenUrl='/token')"]
+    assert ext_oauth.resolved is False
+    assert "External import" in (ext_oauth.reason or "")
+
+    assert not any(n.reason == "Dynamic dependency expression" for n in graph.nodes)
+
+    edge_lines = {(e.target, e.line) for e in graph.edges}
+    assert ("fn:main.get_repo", 45) in edge_lines
+    assert ("fn:main.get_repo._get_repo", 16) in edge_lines
+    assert ("fn:main.get_conn", 13) in edge_lines
+    assert ("fn:main.get_auth", 46) in edge_lines
+    assert ("fn:main._auth_req", 36) in edge_lines
+    assert ("fn:main._auth_opt", 36) in edge_lines
+
+
+

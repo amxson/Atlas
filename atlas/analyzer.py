@@ -1146,6 +1146,48 @@ class RepositoryAnalyzer:
                         local_types[target_name] = sym
         return local_types
 
+    def _extract_returned_callables(
+        self, fn: FunctionRecord, mod: ModuleIndex
+    ) -> list[tuple[FunctionRecord | ClassRecord, int]]:
+        """Find repository functions or classes returned by a dependency factory."""
+        nested_fns: dict[str, FunctionRecord] = {}
+        for stmt in fn.node.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                nested_fns[stmt.name] = FunctionRecord(
+                    qualname=f"{fn.qualname}.{stmt.name}",
+                    name=stmt.name,
+                    module=mod.module,
+                    file=mod.file,
+                    line=stmt.lineno,
+                    end_line=getattr(stmt, "end_lineno", stmt.lineno) or stmt.lineno,
+                    node=stmt,
+                )
+
+        def _unpack_candidates(expr: ast.expr | None) -> list[ast.expr]:
+            if expr is None:
+                return []
+            if isinstance(expr, ast.IfExp):
+                return [*_unpack_candidates(expr.body), *_unpack_candidates(expr.orelse)]
+            return [expr]
+
+        results: list[tuple[FunctionRecord | ClassRecord, int]] = []
+        seen_qualnames: set[str] = set()
+        for stmt in _iter_body_statements(fn.node.body):
+            if not isinstance(stmt, ast.Return) or stmt.value is None:
+                continue
+            for cand in _unpack_candidates(stmt.value):
+                sym: FunctionRecord | ClassRecord | None = None
+                if isinstance(cand, ast.Name) and cand.id in nested_fns:
+                    sym = nested_fns[cand.id]
+                else:
+                    dotted = _dotted_name(cand)
+                    if dotted:
+                        sym, _ = self._resolve_dotted_in_module(mod, dotted)
+                if sym is not None and sym.qualname not in seen_qualnames:
+                    seen_qualnames.add(sym.qualname)
+                    results.append((sym, stmt.lineno))
+        return results
+
     def _resolve_call_target(
         self,
         caller: FunctionRecord,
@@ -1373,6 +1415,17 @@ class RepositoryAnalyzer:
                 if dotted:
                     sym, ext_reason = self._resolve_dotted_in_module(dep_mod, dotted)
                     label = dotted
+                elif isinstance(dep_expr, ast.Call):
+                    call_dotted = _dotted_name(dep_expr.func)
+                    label = _expr_label(dep_expr)
+                    if call_dotted:
+                        sym, ext_reason = self._resolve_dotted_in_module(
+                            dep_mod, call_dotted
+                        )
+                        if isinstance(sym, ClassRecord) and "__call__" in sym.methods:
+                            sym = sym.methods["__call__"]
+                    else:
+                        sym, ext_reason = None, "Dynamic dependency expression"
                 else:
                     sym, ext_reason = None, "Dynamic dependency expression"
                     label = _expr_label(dep_expr)
@@ -1416,6 +1469,23 @@ class RepositoryAnalyzer:
                         dep_mod.file,
                         dep_line,
                     )
+
+            # 1b) For dependency factories, trace returned dependency callables.
+            caller_node = nodes.get(caller_id)
+            if caller_node is not None and caller_node.kind == "dependency":
+                for ret_sym, ret_line in self._extract_returned_callables(fn, mod):
+                    tid, walk_fn, ok = ensure_resolved_node(
+                        ret_sym, "dependency", depth + 1
+                    )
+                    if not ok:
+                        truncated = True
+                        truncation_note = (
+                            f"Graph capped at {max_nodes} nodes for readability."
+                        )
+                        continue
+                    add_edge(caller_id, tid, "depends", True, fn.file, ret_line)
+                    if walk_fn is not None:
+                        explore(tid, walk_fn, depth + 1, [])
 
             # 2) Direct calls in function body in source-line order.
             local_types = self._collect_local_types(fn, mod)
