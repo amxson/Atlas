@@ -1,4 +1,5 @@
 import { GraphRenderer } from "./graph.js";
+import { findStepIndexForSelection } from "./navigation.js";
 
 const SAMPLE_REPO_URL = "https://github.com/testdrivenio/fastapi-crud-async";
 
@@ -69,8 +70,25 @@ const state = {
 };
 
 const renderer = new GraphRenderer(els.graphWrap, {
-  onSelectNode: (node) => showNodeEvidence(node),
-  onSelectEdge: (edge) => showEdgeEvidence(edge),
+  onSelectNode: (node) => {
+    showNodeEvidence(node);
+    const steps = state.routeDetail?.lesson || [];
+    const idx = findStepIndexForSelection(steps, { nodeId: node.id });
+    if (idx >= 0) {
+      renderLessonStep(idx, { syncGraph: false, scrollIntoView: true });
+    }
+  },
+  onSelectEdge: (edge) => {
+    showEdgeEvidence(edge);
+    const steps = state.routeDetail?.lesson || [];
+    const idx = findStepIndexForSelection(steps, {
+      edgeId: edge.id,
+      nodeId: edge.target,
+    });
+    if (idx >= 0) {
+      renderLessonStep(idx, { syncGraph: false, scrollIntoView: true });
+    }
+  },
   onZoomChange: (scale) => {
     els.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
   },
@@ -265,7 +283,10 @@ function renderRoutesList() {
   }
 }
 
-function renderLessonStep(index) {
+function renderLessonStep(
+  index,
+  { syncGraph = true, scrollIntoView = false } = {}
+) {
   const steps = state.routeDetail?.lesson || [];
   els.tabLessonCount.textContent = String(steps.length);
   if (steps.length === 0) {
@@ -309,8 +330,20 @@ function renderLessonStep(index) {
     els.lessonSnippetWrap.hidden = true;
   }
 
+  let activeBtn = null;
   for (const btn of els.lessonSteps.querySelectorAll(".lesson-step-btn")) {
-    btn.classList.toggle("is-active", Number(btn.dataset.stepIndex) === clamped);
+    const isActive = Number(btn.dataset.stepIndex) === clamped;
+    btn.classList.toggle("is-active", isActive);
+    if (isActive) {
+      activeBtn = btn;
+    }
+  }
+  if (scrollIntoView && activeBtn) {
+    activeBtn.scrollIntoView({ block: "nearest" });
+  }
+
+  if (!syncGraph) {
+    return;
   }
 
   // Sync graph selection & evidence panel with active lesson step.
@@ -507,6 +540,53 @@ window.addEventListener("resize", () => {
 
 els.lessonPrev.addEventListener("click", () => renderLessonStep(state.stepIndex - 1));
 els.lessonNext.addEventListener("click", () => renderLessonStep(state.stepIndex + 1));
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  const target = e.target;
+  if (target === els.routeFilter && e.key === "Escape") {
+    if (els.routeFilter.value) {
+      els.routeFilter.value = "";
+      renderRoutesList();
+    }
+    return;
+  }
+
+  const tag = target?.tagName;
+  if (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target?.isContentEditable
+  ) {
+    return;
+  }
+
+  if (e.key === "/" && state.analysis) {
+    e.preventDefault();
+    if (window.innerWidth <= 860) {
+      setMobileTab("routes");
+    }
+    setTimeout(() => els.routeFilter.focus(), 0);
+    return;
+  }
+
+  const steps = state.routeDetail?.lesson || [];
+  if (steps.length === 0) return;
+
+  if (e.key === "ArrowRight") {
+    e.preventDefault();
+    if (state.stepIndex < steps.length - 1) {
+      renderLessonStep(state.stepIndex + 1, { scrollIntoView: true });
+    }
+  } else if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    if (state.stepIndex > 0) {
+      renderLessonStep(state.stepIndex - 1, { scrollIntoView: true });
+    }
+  }
+});
 
 for (const btn of els.mobileTabs.querySelectorAll(".tab-btn")) {
   btn.addEventListener("click", () => setMobileTab(btn.dataset.tab));
