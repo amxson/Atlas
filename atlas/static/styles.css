@@ -589,6 +589,7 @@ button:disabled {
 .method-POST { background: #fff3ed; border-color: #fdba74; color: #9a3412; }
 .method-PUT, .method-PATCH { background: #fef9ec; border-color: #fcd34d; color: #92400e; }
 .method-DELETE { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
+.method-WS { background: #f5f3ff; border-color: #c4b5fd; color: #5b21b6; }
 
 .graph-header {
   flex-wrap: wrap;

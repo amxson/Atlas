@@ -31,6 +31,7 @@ HTTP_DECORATOR_METHODS = {
     "options": "OPTIONS",
     "head": "HEAD",
     "trace": "TRACE",
+    "websocket": "WS",
 }
 
 _BUILTIN_NAMES = set(dir(builtins))
@@ -800,8 +801,12 @@ class RepositoryAnalyzer:
         call: ast.Call,
         local_funcs: dict[str, FunctionRecord] | None = None,
     ) -> None:
-        if not isinstance(call.func, ast.Attribute) or call.func.attr != "add_api_route":
+        if not isinstance(call.func, ast.Attribute) or call.func.attr not in (
+            "add_api_route",
+            "add_api_websocket_route",
+        ):
             return
+        is_websocket = call.func.attr == "add_api_websocket_route"
         target_var = _dotted_name(call.func.value)
         if not target_var:
             return
@@ -824,14 +829,16 @@ class RepositoryAnalyzer:
                 path_expr = kw.value
             elif kw.arg == "endpoint" and endpoint_expr is None:
                 endpoint_expr = kw.value
-            elif kw.arg == "methods":
+            elif kw.arg == "methods" and not is_websocket:
                 methods = [m.upper() for m in _eval_str_list(kw.value, mod.string_consts)]
             elif kw.arg == "tags":
                 tags = _eval_str_list(kw.value, mod.string_consts)
             elif kw.arg == "dependencies":
                 deps.extend(_extract_depends_from_list(kw.value, mod))
 
-        if not methods:
+        if is_websocket:
+            methods = ["WS"]
+        elif not methods:
             methods = ["GET"]
 
         mod.api_route_calls.append(

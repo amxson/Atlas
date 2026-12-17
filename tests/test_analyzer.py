@@ -446,6 +446,51 @@ def build_app():
     assert "read_status" in {n.label for n in graph.nodes}
 
 
+def test_websocket_routes_and_add_api_websocket_route():
+    files = {
+        "main.py": """
+from fastapi import APIRouter, Depends, FastAPI
+
+app = FastAPI()
+ws_router = APIRouter(prefix="/ws")
+
+
+def verify_ws_token():
+    return check_jwt()
+
+
+@app.websocket("/live")
+async def live_socket(ws):
+    await ws.accept()
+
+
+@ws_router.websocket("/chat")
+async def chat_socket(ws, user=Depends(verify_ws_token)):
+    return handle_chat(ws, user)
+
+
+async def stream_handler(ws):
+    return stream_events(ws)
+
+
+ws_router.add_api_websocket_route("/stream", stream_handler)
+app.include_router(ws_router, prefix="/api")
+"""
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("ws-id")
+    ws_routes = {(r.method, r.path, r.handler_name) for r in summary.routes}
+    assert ("WS", "/live", "live_socket") in ws_routes
+    assert ("WS", "/api/ws/chat", "chat_socket") in ws_routes
+    assert ("WS", "/api/ws/stream", "stream_handler") in ws_routes
+
+    chat_route = next(r for r in summary.routes if r.path == "/api/ws/chat")
+    graph = analyzer.build_route_graph(chat_route.id)
+    labels = {n.label for n in graph.nodes}
+    assert {"WS /api/ws/chat", "verify_ws_token", "check_jwt", "handle_chat"} <= labels
+
+
+
 
 
 
