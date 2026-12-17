@@ -46,6 +46,8 @@ const els = {
   graphWrap: document.getElementById("graph-svg-wrap"),
   evidenceKind: document.getElementById("evidence-kind"),
   evidenceTitle: document.getElementById("evidence-title"),
+  copyLocationBtn: document.getElementById("copy-location-btn"),
+  copyGithubBtn: document.getElementById("copy-github-btn"),
   evidenceGithubLink: document.getElementById("evidence-github-link"),
   evidenceMeta: document.getElementById("evidence-meta"),
   evidenceReason: document.getElementById("evidence-reason"),
@@ -72,6 +74,8 @@ const state = {
   orientation: window.innerWidth <= 860 ? "vertical" : "horizontal",
   userPinnedOrientation: false,
   groupRoutes: false,
+  currentLocation: "",
+  currentGithubUrl: "",
   mobileTab: "routes",
 };
 
@@ -163,6 +167,53 @@ function renderCodeSnippet(preEl, snippet) {
   }
 }
 
+async function copyTextWithFeedback(btn, text, defaultLabel) {
+  if (!text) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    btn.textContent = "Copied";
+    btn.classList.add("is-copied");
+    setTimeout(() => {
+      btn.textContent = defaultLabel;
+      btn.classList.remove("is-copied");
+    }, 1500);
+  } catch {
+    showError("Clipboard copy failed in this browser context.");
+  }
+}
+
+function setEvidenceActions(file, line, githubUrl) {
+  const loc = file ? `${file}:${line || 1}` : "";
+  state.currentLocation = loc;
+  state.currentGithubUrl = githubUrl || "";
+
+  els.copyLocationBtn.hidden = !loc;
+  els.copyLocationBtn.textContent = "Copy file:line";
+  els.copyLocationBtn.classList.remove("is-copied");
+
+  els.copyGithubBtn.hidden = !githubUrl;
+  els.copyGithubBtn.textContent = "Copy link";
+  els.copyGithubBtn.classList.remove("is-copied");
+
+  if (githubUrl) {
+    els.evidenceGithubLink.href = githubUrl;
+    els.evidenceGithubLink.hidden = false;
+  } else {
+    els.evidenceGithubLink.hidden = true;
+  }
+}
+
 function showNodeEvidence(node) {
   renderer.setSelection({ nodeId: node.id, edgeId: null });
   els.evidenceKind.textContent = node.resolved ? node.kind.toUpperCase() : "UNRESOLVED";
@@ -178,13 +229,7 @@ function showNodeEvidence(node) {
     els.evidenceReason.hidden = true;
   }
 
-  if (node.github_url) {
-    els.evidenceGithubLink.href = node.github_url;
-    els.evidenceGithubLink.hidden = false;
-  } else {
-    els.evidenceGithubLink.hidden = true;
-  }
-
+  setEvidenceActions(node.file, node.line, node.github_url);
   renderCodeSnippet(els.evidenceCode, node.snippet);
 }
 
@@ -207,13 +252,7 @@ function showEdgeEvidence(edge) {
     els.evidenceReason.hidden = true;
   }
 
-  if (edge.github_url) {
-    els.evidenceGithubLink.href = edge.github_url;
-    els.evidenceGithubLink.hidden = false;
-  } else {
-    els.evidenceGithubLink.hidden = true;
-  }
-
+  setEvidenceActions(edge.file, edge.line, edge.github_url);
   renderCodeSnippet(els.evidenceCode, edge.snippet);
 }
 
@@ -578,6 +617,12 @@ els.sampleBtn.addEventListener("click", () => {
 });
 
 els.errorDismiss.addEventListener("click", clearError);
+els.copyLocationBtn.addEventListener("click", () =>
+  copyTextWithFeedback(els.copyLocationBtn, state.currentLocation, "Copy file:line")
+);
+els.copyGithubBtn.addEventListener("click", () =>
+  copyTextWithFeedback(els.copyGithubBtn, state.currentGithubUrl, "Copy link")
+);
 els.routeFilter.addEventListener("input", renderRoutesList);
 els.routeFilterClear.addEventListener("click", () => {
   els.routeFilter.value = "";

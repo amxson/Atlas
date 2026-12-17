@@ -176,16 +176,36 @@
               <span id="evidence-kind" class="pill mono-pill">SOURCE</span>
               <strong id="evidence-title">Select a node or edge</strong>
             </div>
-            <a
-              id="evidence-github-link"
-              class="github-link"
-              href="#"
-              target="_blank"
-              rel="noopener noreferrer"
-              hidden
-            >
-              Open on GitHub ↗
-            </a>
+            <div class="evidence-actions">
+              <button
+                id="copy-location-btn"
+                type="button"
+                class="btn-ghost"
+                title="Copy file and line"
+                hidden
+              >
+                Copy file:line
+              </button>
+              <button
+                id="copy-github-btn"
+                type="button"
+                class="btn-ghost"
+                title="Copy GitHub link"
+                hidden
+              >
+                Copy link
+              </button>
+              <a
+                id="evidence-github-link"
+                class="github-link"
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
+                hidden
+              >
+                Open on GitHub ↗
+              </a>
+            </div>
           </div>
           <p id="evidence-meta" class="muted mono-meta"></p>
           <div id="evidence-reason" class="unresolved-callout" hidden></div>

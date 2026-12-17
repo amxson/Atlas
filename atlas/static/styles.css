@@ -904,6 +904,19 @@ button:disabled {
   gap: 8px;
 }
 
+.evidence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-ghost.is-copied {
+  background: var(--teal-soft);
+  border-color: #99f6e4;
+  color: var(--teal);
+}
+
 .evidence-head > div {
   display: flex;
   flex-wrap: wrap;
