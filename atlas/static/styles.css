@@ -624,6 +624,46 @@ button:disabled {
   text-align: center;
 }
 
+.route-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  background: #f8f5ee;
+  border-bottom: 1px solid var(--border);
+}
+
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.meta-chip-label {
+  color: var(--muted);
+}
+
+.meta-chip.is-resolved {
+  background: var(--teal-soft);
+  border-color: #99f6e4;
+  color: var(--teal);
+}
+
+.meta-chip.is-unresolved {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber);
+}
+
 .legend-strip {
   display: flex;
   flex-wrap: wrap;

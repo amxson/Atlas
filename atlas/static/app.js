@@ -32,6 +32,7 @@ const els = {
   routeList: document.getElementById("route-list"),
   activeMethod: document.getElementById("active-method"),
   activePath: document.getElementById("active-path"),
+  routeMetaStrip: document.getElementById("route-meta-strip"),
   zoomOutBtn: document.getElementById("zoom-out-btn"),
   zoomInBtn: document.getElementById("zoom-in-btn"),
   zoomFitBtn: document.getElementById("zoom-fit-btn"),
@@ -392,6 +393,50 @@ function renderLessonList() {
   });
 }
 
+function renderRouteMetaStrip(route, graph) {
+  const strip = els.routeMetaStrip;
+  if (!strip || !route || !graph) return;
+  strip.innerHTML = "";
+
+  const addChip = (label, value, extraClass = "") => {
+    const chip = document.createElement("span");
+    chip.className = extraClass ? `meta-chip ${extraClass}` : "meta-chip";
+    if (label) {
+      const k = document.createElement("span");
+      k.className = "meta-chip-label";
+      k.textContent = label;
+      chip.appendChild(k);
+    }
+    const v = document.createElement("span");
+    v.textContent = value;
+    chip.appendChild(v);
+    strip.appendChild(chip);
+  };
+
+  if (Array.isArray(route.prefix_chain) && route.prefix_chain.length > 0) {
+    addChip("prefix", route.prefix_chain.join(" -> "));
+  }
+  if (Array.isArray(route.tags) && route.tags.length > 0) {
+    addChip("tags", route.tags.join(", "));
+  }
+  if (route.status_code) {
+    addChip("status", route.status_code);
+  }
+  if (route.response_model) {
+    addChip("model", route.response_model);
+  }
+
+  const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+  const resolvedCount = nodes.filter((n) => n.resolved).length;
+  const unresolvedCount = nodes.length - resolvedCount;
+  addChip("", `${resolvedCount} resolved`, "is-resolved");
+  if (unresolvedCount > 0) {
+    addChip("", `${unresolvedCount} unresolved`, "is-unresolved");
+  }
+
+  strip.hidden = strip.childElementCount === 0;
+}
+
 async function selectRoute(routeId, { switchMobileTab = false } = {}) {
   if (!state.analysis) return;
   state.selectedRouteId = routeId;
@@ -412,6 +457,7 @@ async function selectRoute(routeId, { switchMobileTab = false } = {}) {
     els.activeMethod.className = `method-badge method-${data.route.method}`;
     els.activeMethod.textContent = data.route.method;
     els.activePath.textContent = data.route.path;
+    renderRouteMetaStrip(data.route, data.graph);
 
     if (data.graph.truncated && data.graph.truncation_note) {
       els.graphTruncatedNote.textContent = data.graph.truncation_note;
