@@ -108,7 +108,18 @@
       <aside id="routes-panel" class="panel routes-panel" data-panel="routes">
         <div class="panel-header">
           <h2>Routes</h2>
-          <span id="routes-count" class="pill mono-pill">0</span>
+          <div class="routes-header-actions">
+            <button
+              id="route-group-btn"
+              type="button"
+              class="btn-ghost"
+              aria-pressed="false"
+              title="Group routes by tag or prefix"
+            >
+              Group
+            </button>
+            <span id="routes-count" class="pill mono-pill">0</span>
+          </div>
         </div>
         <div class="filter-wrap">
           <label class="sr-only" for="route-filter">Filter routes</label>

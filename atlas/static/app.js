@@ -1,5 +1,8 @@
 import { GraphRenderer } from "./graph.js";
-import { findStepIndexForSelection } from "./navigation.js";
+import {
+  findStepIndexForSelection,
+  groupRoutesByTagOrPrefix,
+} from "./navigation.js";
 
 const SAMPLE_REPO_URL = "https://github.com/testdrivenio/fastapi-crud-async";
 
@@ -27,6 +30,7 @@ const els = {
   graphPanel: document.getElementById("graph-panel"),
   lessonPanel: document.getElementById("lesson-panel"),
   routesCount: document.getElementById("routes-count"),
+  routeGroupBtn: document.getElementById("route-group-btn"),
   routeFilter: document.getElementById("route-filter"),
   routeFilterClear: document.getElementById("route-filter-clear"),
   routeList: document.getElementById("route-list"),
@@ -67,6 +71,7 @@ const state = {
   stepIndex: 0,
   orientation: window.innerWidth <= 860 ? "vertical" : "horizontal",
   userPinnedOrientation: false,
+  groupRoutes: false,
   mobileTab: "routes",
 };
 
@@ -224,7 +229,8 @@ function renderRoutesList() {
           r.path.toLowerCase().includes(q) ||
           r.method.toLowerCase().includes(q) ||
           r.handler_name.toLowerCase().includes(q) ||
-          r.file.toLowerCase().includes(q)
+          r.file.toLowerCase().includes(q) ||
+          (r.tags || []).some((t) => t.toLowerCase().includes(q))
       )
     : routes;
 
@@ -252,7 +258,7 @@ function renderRoutesList() {
     return;
   }
 
-  for (const route of filtered) {
+  const appendRouteItem = (route) => {
     const li = document.createElement("li");
     const btn = document.createElement("button");
     btn.type = "button";
@@ -281,6 +287,27 @@ function renderRoutesList() {
     btn.addEventListener("click", () => selectRoute(route.id, { switchMobileTab: true }));
     li.appendChild(btn);
     els.routeList.appendChild(li);
+  };
+
+  if (state.groupRoutes) {
+    for (const group of groupRoutesByTagOrPrefix(filtered)) {
+      const headerLi = document.createElement("li");
+      headerLi.className = "route-group-header";
+      const label = document.createElement("span");
+      label.textContent = group.key;
+      const count = document.createElement("span");
+      count.textContent = String(group.routes.length);
+      headerLi.appendChild(label);
+      headerLi.appendChild(count);
+      els.routeList.appendChild(headerLi);
+      for (const route of group.routes) {
+        appendRouteItem(route);
+      }
+    }
+  } else {
+    for (const route of filtered) {
+      appendRouteItem(route);
+    }
   }
 }
 
@@ -556,6 +583,12 @@ els.routeFilterClear.addEventListener("click", () => {
   els.routeFilter.value = "";
   renderRoutesList();
   els.routeFilter.focus();
+});
+els.routeGroupBtn.addEventListener("click", () => {
+  state.groupRoutes = !state.groupRoutes;
+  els.routeGroupBtn.classList.toggle("is-active", state.groupRoutes);
+  els.routeGroupBtn.setAttribute("aria-pressed", String(state.groupRoutes));
+  renderRoutesList();
 });
 
 els.zoomInBtn.addEventListener("click", () => renderer.zoomBy(1.18));

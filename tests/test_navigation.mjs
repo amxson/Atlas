@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { findStepIndexForSelection } from "../atlas/static/navigation.js";
+import {
+  findStepIndexForSelection,
+  groupRoutesByTagOrPrefix,
+} from "../atlas/static/navigation.js";
 
 const SAMPLE_STEPS = [
   { index: 1, kind: "entry", node_id: "node:r1", edge_id: null },
@@ -53,4 +56,22 @@ test("findStepIndexForSelection falls back to nodeId or returns -1", () => {
   );
   assert.equal(findStepIndexForSelection(SAMPLE_STEPS, { nodeId: "unknown" }), -1);
   assert.equal(findStepIndexForSelection([], { nodeId: "node:r1" }), -1);
+});
+
+test("groupRoutesByTagOrPrefix groups by tag, prefix_chain, path segment, and root", () => {
+  const routes = [
+    { id: "1", path: "/health", tags: [], prefix_chain: [] },
+    { id: "2", path: "/api/books", tags: ["books"], prefix_chain: ["/api"] },
+    { id: "3", path: "/v1/items", tags: [], prefix_chain: ["/v1"] },
+    { id: "4", path: "/users/me", tags: [], prefix_chain: [] },
+  ];
+  const groups = groupRoutesByTagOrPrefix(routes);
+  assert.deepEqual(
+    groups.map((g) => g.key),
+    ["/health", "/users", "/v1", "books"]
+  );
+  assert.equal(groups.find((g) => g.key === "books").routes[0].id, "2");
+
+  const rootOnly = groupRoutesByTagOrPrefix([{ id: "r", path: "/", tags: [], prefix_chain: [] }]);
+  assert.deepEqual(rootOnly.map((g) => g.key), ["root"]);
 });
