@@ -1,4 +1,4 @@
-import { computeGraphLayout } from "./layout.js";
+import { computeConnectedNeighborhood, computeGraphLayout } from "./layout.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -367,14 +367,25 @@ export class GraphRenderer {
 
   _updateHighlights() {
     if (!this.nodesLayer || !this.edgesLayer) return;
+    const hood = computeConnectedNeighborhood(this.layout?.edges || [], {
+      nodeId: this.selectedNodeId,
+      edgeId: this.selectedEdgeId,
+    });
     for (const el of this.nodesLayer.querySelectorAll(".graph-node")) {
       const nid = el.getAttribute("data-node-id");
-      el.classList.toggle("is-selected", nid === this.selectedNodeId);
+      const isSelected = nid === this.selectedNodeId;
+      const inHood = hood.nodeIds.has(nid);
+      el.classList.toggle("is-selected", isSelected);
+      el.classList.toggle("is-connected", hood.active && !isSelected && inHood);
+      el.classList.toggle("is-dimmed", hood.active && !inHood);
     }
     for (const el of this.edgesLayer.querySelectorAll(".graph-edge")) {
       const eid = el.getAttribute("data-edge-id");
       const isSelected = eid === this.selectedEdgeId;
+      const inHood = hood.edgeIds.has(eid);
       el.classList.toggle("is-selected", isSelected);
+      el.classList.toggle("is-connected", hood.active && !isSelected && inHood);
+      el.classList.toggle("is-dimmed", hood.active && !inHood);
       const line = el.querySelector(".edge-line");
       if (line) {
         if (isSelected) {

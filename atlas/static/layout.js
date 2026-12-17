@@ -300,3 +300,41 @@ function routeEdges(rawEdges, posById, allNodes, orientation, canvasWidth) {
 
   return out;
 }
+
+/**
+ * Compute the 1-hop connected node/edge IDs around a selected node or edge.
+ * @param {Array<object>} edges
+ * @param {{ nodeId?: string|null, edgeId?: string|null }} [selection]
+ */
+export function computeConnectedNeighborhood(
+  edges,
+  { nodeId = null, edgeId = null } = {}
+) {
+  const nodeIds = new Set();
+  const edgeIds = new Set();
+  const list = Array.isArray(edges) ? edges : [];
+
+  if (edgeId) {
+    const match = list.find((e) => e.id === edgeId);
+    if (match) {
+      edgeIds.add(match.id);
+      nodeIds.add(match.source);
+      nodeIds.add(match.target);
+      return { active: true, nodeIds, edgeIds };
+    }
+  }
+
+  if (nodeId) {
+    nodeIds.add(nodeId);
+    for (const e of list) {
+      if (e.source === nodeId || e.target === nodeId) {
+        edgeIds.add(e.id);
+        nodeIds.add(e.source);
+        nodeIds.add(e.target);
+      }
+    }
+    return { active: true, nodeIds, edgeIds };
+  }
+
+  return { active: false, nodeIds, edgeIds };
+}

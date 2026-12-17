@@ -729,6 +729,11 @@ button:disabled {
 
 .graph-node {
   cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.graph-node.is-dimmed {
+  opacity: 0.28;
 }
 
 .graph-node .node-box {
@@ -802,6 +807,15 @@ button:disabled {
 
 .graph-edge {
   cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.graph-edge.is-dimmed {
+  opacity: 0.22;
+}
+
+.graph-edge.is-connected .edge-line {
+  stroke-width: 2.2;
 }
 
 .edge-hit {

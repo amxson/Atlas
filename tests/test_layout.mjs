@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { computeGraphLayout } from "../atlas/static/layout.js";
+import {
+  computeConnectedNeighborhood,
+  computeGraphLayout,
+} from "../atlas/static/layout.js";
 
 function boxesOverlap(a, b) {
   return (
@@ -112,4 +115,25 @@ test("computeGraphLayout wraps wide vertical layers to keep mobile width bounded
     assert.ok(edge.pathD.startsWith("M "));
     assert.ok(Number.isFinite(edge.labelX) && Number.isFinite(edge.labelY));
   }
+});
+
+test("computeConnectedNeighborhood identifies 1-hop nodes and edges", () => {
+  const edges = [
+    { id: "e1", source: "n0", target: "n1" },
+    { id: "e2", source: "n0", target: "n2" },
+    { id: "e3", source: "n2", target: "n3" },
+  ];
+
+  const byNode = computeConnectedNeighborhood(edges, { nodeId: "n2" });
+  assert.equal(byNode.active, true);
+  assert.deepEqual([...byNode.nodeIds].sort(), ["n0", "n2", "n3"]);
+  assert.deepEqual([...byNode.edgeIds].sort(), ["e2", "e3"]);
+
+  const byEdge = computeConnectedNeighborhood(edges, { edgeId: "e2", nodeId: "n2" });
+  assert.equal(byEdge.active, true);
+  assert.deepEqual([...byEdge.nodeIds].sort(), ["n0", "n2"]);
+  assert.deepEqual([...byEdge.edgeIds], ["e2"]);
+
+  const empty = computeConnectedNeighborhood(edges, {});
+  assert.equal(empty.active, false);
 });
