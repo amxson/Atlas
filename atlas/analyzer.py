@@ -1470,27 +1470,104 @@ class RepositoryAnalyzer:
                                     )
         return deps
 
+    def _infer_class_from_dep_expr(
+        self, dep_mod: ModuleIndex, dep_expr: ast.expr
+    ) -> ClassRecord | None:
+        dotted = _dotted_name(dep_expr)
+        if dotted:
+            sym, _ = self._resolve_dotted_in_module(dep_mod, dotted)
+            if isinstance(sym, ClassRecord):
+                return sym
+            if isinstance(sym, FunctionRecord) and sym.return_annotation:
+                fn_mod = self.modules_by_name.get(sym.module) or dep_mod
+                return self._resolve_class_by_ref(fn_mod, sym.return_annotation)
+            return None
+
+        if isinstance(dep_expr, ast.Call):
+            fn_dotted = _dotted_name(dep_expr.func)
+            if fn_dotted:
+                sym, _ = self._resolve_dotted_in_module(dep_mod, fn_dotted)
+                if isinstance(sym, ClassRecord):
+                    return sym
+            for call_arg in [*dep_expr.args, *(kw.value for kw in dep_expr.keywords)]:
+                arg_dotted = _dotted_name(call_arg)
+                if arg_dotted:
+                    arg_sym, _ = self._resolve_dotted_in_module(dep_mod, arg_dotted)
+                    if isinstance(arg_sym, ClassRecord):
+                        return arg_sym
+            if fn_dotted:
+                sym, _ = self._resolve_dotted_in_module(dep_mod, fn_dotted)
+                if isinstance(sym, FunctionRecord) and sym.return_annotation:
+                    fn_mod = self.modules_by_name.get(sym.module) or dep_mod
+                    return self._resolve_class_by_ref(fn_mod, sym.return_annotation)
+        return None
+
     def _collect_local_types(
         self, fn: FunctionRecord, mod: ModuleIndex
     ) -> dict[str, ClassRecord]:
         local_types: dict[str, ClassRecord] = {}
-        all_args = [
-            *fn.node.args.posonlyargs,
-            *fn.node.args.args,
-            *fn.node.args.kwonlyargs,
+        args = fn.node.args
+        pos_args = [*args.posonlyargs, *args.args]
+        pos_defaults = [None] * (len(pos_args) - len(args.defaults)) + list(
+            args.defaults
+        )
+        param_pairs: list[tuple[ast.arg, ast.expr | None]] = [
+            *zip(pos_args, pos_defaults),
+            *zip(args.kwonlyargs, args.kw_defaults),
         ]
-        for arg in all_args:
-            if arg.annotation is None:
-                continue
-            ann = arg.annotation
-            if self._is_annotated_expr(ann, mod) and isinstance(ann, ast.Subscript):
-                if isinstance(ann.slice, ast.Tuple) and ann.slice.elts:
-                    ann = ann.slice.elts[0]
-            dotted = _dotted_name(ann)
-            if dotted:
-                sym, _ = self._resolve_dotted_in_module(mod, dotted)
-                if isinstance(sym, ClassRecord):
-                    local_types[arg.arg] = sym
+
+        for arg, default in param_pairs:
+            if arg.annotation is not None:
+                ann = arg.annotation
+                if self._is_annotated_expr(ann, mod) and isinstance(ann, ast.Subscript):
+                    if isinstance(ann.slice, ast.Tuple) and ann.slice.elts:
+                        ann = ann.slice.elts[0]
+                dotted = _dotted_name(ann)
+                if dotted:
+                    sym, _ = self._resolve_dotted_in_module(mod, dotted)
+                    if isinstance(sym, ClassRecord):
+                        local_types[arg.arg] = sym
+                        continue
+
+            # Infer class type from `Depends(...)` / `Security(...)` defaults or `Annotated` aliases.
+            if default is not None:
+                call = _is_depends_call(default, mod)
+                if call is not None:
+                    dep_expr = call.args[0] if call.args else None
+                    if dep_expr is None:
+                        for kw in call.keywords:
+                            if kw.arg == "dependency":
+                                dep_expr = kw.value
+                                break
+                    if dep_expr is not None:
+                        inferred = self._infer_class_from_dep_expr(mod, dep_expr)
+                        if inferred is not None:
+                            local_types[arg.arg] = inferred
+                            continue
+
+            if arg.annotation is not None:
+                resolved_ann = self._resolve_annotated_alias(mod, arg.annotation)
+                if resolved_ann is not None:
+                    ann_mod, ann_expr = resolved_ann
+                    if isinstance(ann_expr, ast.Subscript) and isinstance(
+                        ann_expr.slice, ast.Tuple
+                    ):
+                        for meta in ann_expr.slice.elts[1:]:
+                            call = _is_depends_call(meta, ann_mod)
+                            if call is not None:
+                                dep_expr = call.args[0] if call.args else None
+                                if dep_expr is None:
+                                    for kw in call.keywords:
+                                        if kw.arg == "dependency":
+                                            dep_expr = kw.value
+                                            break
+                                if dep_expr is not None:
+                                    inferred = self._infer_class_from_dep_expr(
+                                        ann_mod, dep_expr
+                                    )
+                                    if inferred is not None:
+                                        local_types[arg.arg] = inferred
+                                        break
 
         for stmt in _iter_body_statements(fn.node.body):
             target_name: str | None = None

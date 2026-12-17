@@ -531,6 +531,51 @@ app.add_api_route("/queue", enqueue_item, methods=["POST"], response_model=ItemO
     assert by_path["/queue"].status_code == "202"
 
 
+def test_infers_unannotated_param_class_from_depends_and_factory():
+    files = {
+        "main.py": """
+from fastapi import Depends, FastAPI
+
+app = FastAPI()
+
+
+class BookRepo:
+    def list_books(self):
+        return query_books()
+
+
+class BookService:
+    def find(self):
+        return lookup_book()
+
+
+def get_repository(repo_cls):
+    def _build():
+        return repo_cls()
+
+    return _build
+
+
+@app.get("/books")
+def get_books(
+    repo=Depends(get_repository(BookRepo)),
+    svc=Depends(BookService),
+):
+    items = repo.list_books()
+    return svc.find()
+"""
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("infer-param-id")
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    labels = {n.label for n in graph.nodes}
+    assert "BookRepo.list_books" in labels
+    assert "query_books" in labels
+    assert "BookService.find" in labels
+    assert "lookup_book" in labels
+
+
+
 
 
 
