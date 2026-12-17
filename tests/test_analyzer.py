@@ -344,4 +344,60 @@ def list_items(
     assert ("fn:main._auth_opt", 36) in edge_lines
 
 
+def test_settings_class_attributes_and_imported_const_router_prefixes():
+    files = {
+        "app/__init__.py": "",
+        "app/config.py": """
+SHARED_PREFIX = "/v2"
+
+
+class BaseSettings:
+    api_prefix: str = "/api"
+
+
+class AppSettings(BaseSettings):
+    API_V1_STR: str = "/api/v1"
+
+
+settings = AppSettings()
+
+
+def get_app_settings() -> AppSettings:
+    return settings
+""",
+        "app/routers.py": """
+from fastapi import APIRouter
+from app.config import SHARED_PREFIX
+
+items_router = APIRouter(prefix=SHARED_PREFIX)
+
+
+@items_router.get("/items")
+def list_items():
+    return []
+""",
+        "app/main.py": """
+from fastapi import FastAPI
+from app.config import get_app_settings, settings
+from app.routers import items_router
+
+app = FastAPI()
+app.include_router(items_router, prefix=settings.API_V1_STR)
+
+
+def create_alt_app():
+    cfg = get_app_settings()
+    alt = FastAPI()
+    alt.include_router(items_router, prefix=cfg.api_prefix)
+    return alt
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("settings-prefix-id")
+    paths = {(r.method, r.path) for r in summary.routes}
+    assert ("GET", "/api/v1/v2/items") in paths
+    assert ("GET", "/api/v2/items") in paths
+
+
+
 

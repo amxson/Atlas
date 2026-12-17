@@ -93,6 +93,7 @@ class FunctionRecord:
     end_line: int
     node: ast.FunctionDef | ast.AsyncFunctionDef
     class_qualname: str | None = None
+    return_annotation: str | None = None
 
 
 @dataclass
@@ -105,6 +106,8 @@ class ClassRecord:
     end_line: int
     node: ast.ClassDef
     methods: dict[str, FunctionRecord] = field(default_factory=dict)
+    class_str_attrs: dict[str, str] = field(default_factory=dict)
+    base_names: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -114,6 +117,7 @@ class RouterDef:
     file: str
     line: int
     prefix: str = ""
+    prefix_expr: ast.expr | None = None
     tags: list[str] = field(default_factory=list)
     dependencies: list[tuple[str, ast.expr, int]] = field(default_factory=list)
 
@@ -126,6 +130,8 @@ class IncludeRouterCall:
     file: str
     line: int
     prefix: str = ""
+    prefix_expr: ast.expr | None = None
+    scope_var_types: dict[str, str] = field(default_factory=dict)
     tags: list[str] = field(default_factory=list)
     dependencies: list[tuple[str, ast.expr, int]] = field(default_factory=list)
 
@@ -152,6 +158,7 @@ class ModuleIndex:
     tree: ast.Module
     imports: dict[str, str] = field(default_factory=dict)
     string_consts: dict[str, str] = field(default_factory=dict)
+    instance_types: dict[str, str] = field(default_factory=dict)
     annotated_aliases: dict[str, ast.expr] = field(default_factory=dict)
     functions: dict[str, FunctionRecord] = field(default_factory=dict)
     classes: dict[str, ClassRecord] = field(default_factory=dict)
@@ -510,14 +517,19 @@ class RepositoryAnalyzer:
                     str_val = _eval_str_expr(stmt.value, mod.string_consts)
                     if str_val is not None:
                         mod.string_consts[target.id] = str_val
+                    self._record_var_type(target.id, stmt.value, mod.instance_types)
                     if self._is_annotated_expr(stmt.value, mod):
                         mod.annotated_aliases[target.id] = stmt.value
                     self._check_app_or_router_assign(mod, target.id, stmt.value, stmt.lineno)
             elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                ann_dotted = _dotted_name(stmt.annotation) if stmt.annotation else None
+                if ann_dotted:
+                    mod.instance_types[stmt.target.id] = ann_dotted
                 if stmt.value is not None:
                     str_val = _eval_str_expr(stmt.value, mod.string_consts)
                     if str_val is not None:
                         mod.string_consts[stmt.target.id] = str_val
+                    self._record_var_type(stmt.target.id, stmt.value, mod.instance_types)
                     if self._is_annotated_expr(stmt.value, mod):
                         mod.annotated_aliases[stmt.target.id] = stmt.value
                     self._check_app_or_router_assign(
@@ -529,6 +541,7 @@ class RepositoryAnalyzer:
                 ):
                     mod.annotated_aliases[stmt.name.id] = stmt.value
             elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                ret_ann = _dotted_name(stmt.returns) if stmt.returns else None
                 fn = FunctionRecord(
                     qualname=f"{mod.module}.{stmt.name}",
                     name=stmt.name,
@@ -537,11 +550,15 @@ class RepositoryAnalyzer:
                     line=stmt.lineno,
                     end_line=getattr(stmt, "end_lineno", stmt.lineno) or stmt.lineno,
                     node=stmt,
+                    return_annotation=ret_ann,
                 )
                 mod.functions[stmt.name] = fn
                 self.functions_by_qualname[fn.qualname] = fn
                 self._scan_function_for_routes_and_includes(mod, stmt, fn)
             elif isinstance(stmt, ast.ClassDef):
+                base_names = [
+                    b for base in stmt.bases if (b := _dotted_name(base)) is not None
+                ]
                 cls = ClassRecord(
                     qualname=f"{mod.module}.{stmt.name}",
                     name=stmt.name,
@@ -550,9 +567,28 @@ class RepositoryAnalyzer:
                     line=stmt.lineno,
                     end_line=getattr(stmt, "end_lineno", stmt.lineno) or stmt.lineno,
                     node=stmt,
+                    base_names=base_names,
                 )
                 for item in stmt.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if isinstance(item, ast.Assign) and len(item.targets) == 1:
+                        if isinstance(item.targets[0], ast.Name):
+                            val = _eval_str_expr(
+                                item.value, {**mod.string_consts, **cls.class_str_attrs}
+                            )
+                            if val is not None:
+                                cls.class_str_attrs[item.targets[0].id] = val
+                    elif (
+                        isinstance(item, ast.AnnAssign)
+                        and isinstance(item.target, ast.Name)
+                        and item.value is not None
+                    ):
+                        val = _eval_str_expr(
+                            item.value, {**mod.string_consts, **cls.class_str_attrs}
+                        )
+                        if val is not None:
+                            cls.class_str_attrs[item.target.id] = val
+                    elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        ret_ann = _dotted_name(item.returns) if item.returns else None
                         mrec = FunctionRecord(
                             qualname=f"{cls.qualname}.{item.name}",
                             name=item.name,
@@ -563,6 +599,7 @@ class RepositoryAnalyzer:
                             or item.lineno,
                             node=item,
                             class_qualname=cls.qualname,
+                            return_annotation=ret_ann,
                         )
                         cls.methods[item.name] = mrec
                         self.functions_by_qualname[mrec.qualname] = mrec
@@ -578,6 +615,16 @@ class RepositoryAnalyzer:
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
                 self._check_include_router_call(mod, stmt.value)
 
+    def _record_var_type(
+        self, var_name: str, value: ast.expr, target_map: dict[str, str]
+    ) -> None:
+        if isinstance(value, ast.Call):
+            dotted = _dotted_name(value.func)
+            if dotted:
+                target_map[var_name] = dotted
+        elif isinstance(value, ast.Name):
+            target_map[var_name] = value.id
+
     def _scan_function_for_routes_and_includes(
         self,
         mod: ModuleIndex,
@@ -585,14 +632,27 @@ class RepositoryAnalyzer:
         parent_fn: FunctionRecord,
     ) -> None:
         """Scan factory functions (e.g. create_app) for FastAPI/APIRouter defs, includes, and nested routes."""
+        scope_var_types: dict[str, str] = {}
         for stmt in _iter_body_statements(fn_node.body):
             if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
                 if isinstance(stmt.targets[0], ast.Name):
+                    self._record_var_type(
+                        stmt.targets[0].id, stmt.value, scope_var_types
+                    )
                     self._check_app_or_router_assign(
                         mod, stmt.targets[0].id, stmt.value, stmt.lineno
                     )
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                ann_dotted = _dotted_name(stmt.annotation) if stmt.annotation else None
+                if ann_dotted:
+                    scope_var_types[stmt.target.id] = ann_dotted
+                if stmt.value is not None:
+                    self._record_var_type(stmt.target.id, stmt.value, scope_var_types)
+                    self._check_app_or_router_assign(
+                        mod, stmt.target.id, stmt.value, stmt.lineno
+                    )
             elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
-                self._check_include_router_call(mod, stmt.value)
+                self._check_include_router_call(mod, stmt.value, scope_var_types)
 
         for stmt in fn_node.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.decorator_list:
@@ -643,10 +703,12 @@ class RepositoryAnalyzer:
             return
         if self._callee_matches(value.func, mod, "APIRouter"):
             prefix = ""
+            prefix_expr: ast.expr | None = None
             tags: list[str] = []
             deps: list[tuple[str, ast.expr, int]] = []
             for kw in value.keywords:
                 if kw.arg == "prefix":
+                    prefix_expr = kw.value
                     val = _eval_str_expr(kw.value, mod.string_consts)
                     if val is not None:
                         prefix = val
@@ -660,11 +722,17 @@ class RepositoryAnalyzer:
                 file=mod.file,
                 line=line,
                 prefix=prefix,
+                prefix_expr=prefix_expr,
                 tags=tags,
                 dependencies=deps,
             )
 
-    def _check_include_router_call(self, mod: ModuleIndex, call: ast.Call) -> None:
+    def _check_include_router_call(
+        self,
+        mod: ModuleIndex,
+        call: ast.Call,
+        scope_var_types: dict[str, str] | None = None,
+    ) -> None:
         if not isinstance(call.func, ast.Attribute) or call.func.attr != "include_router":
             return
         if not isinstance(call.func.value, ast.Name):
@@ -672,12 +740,14 @@ class RepositoryAnalyzer:
         parent_var = call.func.value.id
         router_expr: ast.expr | None = call.args[0] if call.args else None
         prefix = ""
+        prefix_expr: ast.expr | None = None
         tags: list[str] = []
         deps: list[tuple[str, ast.expr, int]] = []
         for kw in call.keywords:
             if kw.arg == "router" and router_expr is None:
                 router_expr = kw.value
             elif kw.arg == "prefix":
+                prefix_expr = kw.value
                 val = _eval_str_expr(kw.value, mod.string_consts)
                 if val is not None:
                     prefix = val
@@ -695,6 +765,8 @@ class RepositoryAnalyzer:
                 file=mod.file,
                 line=call.lineno,
                 prefix=prefix,
+                prefix_expr=prefix_expr,
+                scope_var_types=dict(scope_var_types) if scope_var_types else {},
                 tags=tags,
                 dependencies=deps,
             )
@@ -805,6 +877,103 @@ class RepositoryAnalyzer:
                 return (target_mod.module, var_name)
         return None
 
+    def _resolve_class_by_ref(
+        self, mod: ModuleIndex, ref_name: str, seen: set[str] | None = None
+    ) -> ClassRecord | None:
+        seen = seen or set()
+        if ref_name in seen or len(seen) > 6:
+            return None
+        seen.add(ref_name)
+        sym, _ = self._resolve_dotted_in_module(mod, ref_name)
+        if isinstance(sym, ClassRecord):
+            return sym
+        if isinstance(sym, FunctionRecord) and sym.return_annotation:
+            fn_mod = self.modules_by_name.get(sym.module) or mod
+            return self._resolve_class_by_ref(fn_mod, sym.return_annotation, seen)
+        return self.classes_by_qualname.get(ref_name)
+
+    def _get_class_str_attr(
+        self, cls: ClassRecord, attr: str, seen: set[str] | None = None
+    ) -> str | None:
+        seen = seen or set()
+        if cls.qualname in seen or len(seen) > 6:
+            return None
+        seen.add(cls.qualname)
+        if attr in cls.class_str_attrs:
+            return cls.class_str_attrs[attr]
+        cls_mod = self.modules_by_name.get(cls.module)
+        if not cls_mod:
+            return None
+        for base_name in cls.base_names:
+            base_cls = self._resolve_class_by_ref(cls_mod, base_name)
+            if base_cls is not None:
+                val = self._get_class_str_attr(base_cls, attr, seen)
+                if val is not None:
+                    return val
+        return None
+
+    def _resolve_prefix_expr(
+        self,
+        mod: ModuleIndex,
+        expr: ast.expr | None,
+        scope_var_types: dict[str, str] | None = None,
+    ) -> str | None:
+        if expr is None:
+            return None
+        literal = _eval_str_expr(expr, mod.string_consts)
+        if literal is not None:
+            return literal
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+            left = self._resolve_prefix_expr(mod, expr.left, scope_var_types)
+            right = self._resolve_prefix_expr(mod, expr.right, scope_var_types)
+            if left is not None and right is not None:
+                return left + right
+            return None
+        if isinstance(expr, ast.Name):
+            imp = mod.imports.get(expr.id)
+            if imp and "." in imp:
+                tmod_name, attr = imp.rsplit(".", 1)
+                tmod = self.modules_by_name.get(tmod_name)
+                if tmod and attr in tmod.string_consts:
+                    return tmod.string_consts[attr]
+            return None
+        if isinstance(expr, ast.Attribute):
+            dotted = _dotted_name(expr)
+            if not dotted:
+                return None
+            parts = dotted.split(".")
+            if len(parts) == 2:
+                head, attr = parts
+                var_ref = (scope_var_types or {}).get(head) or mod.instance_types.get(head)
+                if var_ref:
+                    cls = self._resolve_class_by_ref(mod, var_ref)
+                    if cls is not None:
+                        val = self._get_class_str_attr(cls, attr)
+                        if val is not None:
+                            return val
+                cls = self._resolve_class_by_ref(mod, head)
+                if cls is not None:
+                    val = self._get_class_str_attr(cls, attr)
+                    if val is not None:
+                        return val
+                imp = mod.imports.get(head)
+                if imp:
+                    tmod = self.modules_by_name.get(imp)
+                    if tmod and attr in tmod.string_consts:
+                        return tmod.string_consts[attr]
+                    if "." in imp:
+                        tmod_name, inst_name = imp.rsplit(".", 1)
+                        tmod = self.modules_by_name.get(tmod_name)
+                        if tmod and inst_name in tmod.instance_types:
+                            cls = self._resolve_class_by_ref(
+                                tmod, tmod.instance_types[inst_name]
+                            )
+                            if cls is not None:
+                                val = self._get_class_str_attr(cls, attr)
+                                if val is not None:
+                                    return val
+        return None
+
     def _discover_routes(self) -> None:
         # Build mount graph: (module, var_name) -> list[(child_key, IncludeRouterCall)]
         children: dict[tuple[str, str], list[tuple[tuple[str, str], IncludeRouterCall]]] = {}
@@ -852,11 +1021,29 @@ class RepositoryAnalyzer:
                 child_router = (
                     child_mod.router_vars.get(child_key[1]) if child_mod else None
                 )
+                inc_mod = self.modules_by_name.get(inc.module)
+                inc_prefix = inc.prefix or (
+                    self._resolve_prefix_expr(
+                        inc_mod, inc.prefix_expr, inc.scope_var_types
+                    )
+                    if inc_mod
+                    else None
+                )
+                child_prefix = (
+                    child_router.prefix
+                    or (
+                        self._resolve_prefix_expr(child_mod, child_router.prefix_expr)
+                        if child_mod
+                        else None
+                    )
+                    if child_router
+                    else None
+                )
                 next_prefixes = list(prefixes)
-                if inc.prefix:
-                    next_prefixes.append(inc.prefix)
-                if child_router and child_router.prefix:
-                    next_prefixes.append(child_router.prefix)
+                if inc_prefix:
+                    next_prefixes.append(inc_prefix)
+                if child_prefix:
+                    next_prefixes.append(child_prefix)
 
                 next_tags = list(dict.fromkeys([*tags, *inc.tags, *(child_router.tags if child_router else [])]))
                 next_deps = [*deps, *inc.dependencies, *(child_router.dependencies if child_router else [])]
@@ -878,7 +1065,10 @@ class RepositoryAnalyzer:
             for var_name, rdef in mod.router_vars.items():
                 key = (mod.module, var_name)
                 if key not in mount_states:
-                    prefixes = [rdef.prefix] if rdef.prefix else []
+                    resolved_prefix = rdef.prefix or self._resolve_prefix_expr(
+                        mod, rdef.prefix_expr
+                    )
+                    prefixes = [resolved_prefix] if resolved_prefix else []
                     mount_states[key] = [(prefixes, list(rdef.tags), list(rdef.dependencies))]
 
         seen_route_ids: set[str] = set()
