@@ -399,5 +399,53 @@ def create_alt_app():
     assert ("GET", "/api/v2/items") in paths
 
 
+def test_imperative_add_api_route_across_modules_and_factory():
+    files = {
+        "app/__init__.py": "",
+        "app/handlers.py": """
+def status_handler():
+    return read_status()
+""",
+        "app/main.py": """
+from fastapi import APIRouter, FastAPI
+from app.handlers import status_handler
+
+app = FastAPI()
+router = APIRouter(prefix="/v1")
+
+
+def create_item():
+    return save_item()
+
+
+router.add_api_route("/items", create_item, methods=["POST", "PUT"], tags=["items"])
+app.include_router(router)
+
+
+def build_app():
+    factory_app = FastAPI()
+
+    def local_health():
+        return {"ok": True}
+
+    factory_app.add_api_route("/healthz", local_health)
+    factory_app.add_api_route(path="/status", endpoint=status_handler, methods=["GET"])
+    return factory_app
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("add-api-route-id")
+    route_pairs = {(r.method, r.path, r.handler_name) for r in summary.routes}
+    assert ("POST", "/v1/items", "create_item") in route_pairs
+    assert ("PUT", "/v1/items", "create_item") in route_pairs
+    assert ("GET", "/healthz", "local_health") in route_pairs
+    assert ("GET", "/status", "status_handler") in route_pairs
+
+    status_route = next(r for r in summary.routes if r.path == "/status")
+    graph = analyzer.build_route_graph(status_route.id)
+    assert "read_status" in {n.label for n in graph.nodes}
+
+
+
 
 

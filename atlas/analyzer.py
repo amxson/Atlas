@@ -150,6 +150,20 @@ class RouteDecoratorHit:
 
 
 @dataclass
+class PendingApiRouteCall:
+    module: str
+    file: str
+    target_var: str
+    path_expr: ast.expr | None
+    endpoint_expr: ast.expr | None
+    methods: list[str]
+    tags: list[str]
+    dependencies: list[tuple[str, ast.expr, int]]
+    line: int
+    local_funcs: dict[str, FunctionRecord] = field(default_factory=dict)
+
+
+@dataclass
 class ModuleIndex:
     file: str
     module: str
@@ -165,6 +179,7 @@ class ModuleIndex:
     fastapi_vars: set[str] = field(default_factory=set)
     router_vars: dict[str, RouterDef] = field(default_factory=dict)
     include_calls: list[IncludeRouterCall] = field(default_factory=list)
+    api_route_calls: list[PendingApiRouteCall] = field(default_factory=list)
     route_hits: list[RouteDecoratorHit] = field(default_factory=list)
 
 
@@ -614,6 +629,7 @@ class RepositoryAnalyzer:
         for stmt in _iter_body_statements(mod.tree.body):
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
                 self._check_include_router_call(mod, stmt.value)
+                self._check_add_api_route_call(mod, stmt.value)
 
     def _record_var_type(
         self, var_name: str, value: ast.expr, target_map: dict[str, str]
@@ -633,6 +649,25 @@ class RepositoryAnalyzer:
     ) -> None:
         """Scan factory functions (e.g. create_app) for FastAPI/APIRouter defs, includes, and nested routes."""
         scope_var_types: dict[str, str] = {}
+        local_funcs: dict[str, FunctionRecord] = {}
+        for stmt in fn_node.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                ret_ann = _dotted_name(stmt.returns) if stmt.returns else None
+                nested_fn = FunctionRecord(
+                    qualname=f"{parent_fn.qualname}.{stmt.name}",
+                    name=stmt.name,
+                    module=mod.module,
+                    file=mod.file,
+                    line=stmt.lineno,
+                    end_line=getattr(stmt, "end_lineno", stmt.lineno) or stmt.lineno,
+                    node=stmt,
+                    return_annotation=ret_ann,
+                )
+                local_funcs[stmt.name] = nested_fn
+                self.functions_by_qualname[nested_fn.qualname] = nested_fn
+                if stmt.decorator_list:
+                    self._collect_route_decorators(mod, stmt, nested_fn)
+
         for stmt in _iter_body_statements(fn_node.body):
             if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
                 if isinstance(stmt.targets[0], ast.Name):
@@ -653,20 +688,7 @@ class RepositoryAnalyzer:
                     )
             elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
                 self._check_include_router_call(mod, stmt.value, scope_var_types)
-
-        for stmt in fn_node.body:
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.decorator_list:
-                nested_fn = FunctionRecord(
-                    qualname=f"{parent_fn.qualname}.{stmt.name}",
-                    name=stmt.name,
-                    module=mod.module,
-                    file=mod.file,
-                    line=stmt.lineno,
-                    end_line=getattr(stmt, "end_lineno", stmt.lineno) or stmt.lineno,
-                    node=stmt,
-                )
-                self.functions_by_qualname[nested_fn.qualname] = nested_fn
-                self._collect_route_decorators(mod, stmt, nested_fn)
+                self._check_add_api_route_call(mod, stmt.value, local_funcs)
 
     def _is_annotated_expr(self, expr: ast.expr, mod: ModuleIndex) -> bool:
         if not isinstance(expr, ast.Subscript):
@@ -769,6 +791,61 @@ class RepositoryAnalyzer:
                 scope_var_types=dict(scope_var_types) if scope_var_types else {},
                 tags=tags,
                 dependencies=deps,
+            )
+        )
+
+    def _check_add_api_route_call(
+        self,
+        mod: ModuleIndex,
+        call: ast.Call,
+        local_funcs: dict[str, FunctionRecord] | None = None,
+    ) -> None:
+        if not isinstance(call.func, ast.Attribute) or call.func.attr != "add_api_route":
+            return
+        target_var = _dotted_name(call.func.value)
+        if not target_var:
+            return
+        is_known_target = (
+            target_var in mod.fastapi_vars
+            or target_var in mod.router_vars
+            or any("fastapi" in imp for imp in mod.imports.values())
+        )
+        if not is_known_target:
+            return
+
+        path_expr: ast.expr | None = call.args[0] if len(call.args) >= 1 else None
+        endpoint_expr: ast.expr | None = call.args[1] if len(call.args) >= 2 else None
+        methods: list[str] = []
+        tags: list[str] = []
+        deps: list[tuple[str, ast.expr, int]] = []
+
+        for kw in call.keywords:
+            if kw.arg == "path" and path_expr is None:
+                path_expr = kw.value
+            elif kw.arg == "endpoint" and endpoint_expr is None:
+                endpoint_expr = kw.value
+            elif kw.arg == "methods":
+                methods = [m.upper() for m in _eval_str_list(kw.value, mod.string_consts)]
+            elif kw.arg == "tags":
+                tags = _eval_str_list(kw.value, mod.string_consts)
+            elif kw.arg == "dependencies":
+                deps.extend(_extract_depends_from_list(kw.value, mod))
+
+        if not methods:
+            methods = ["GET"]
+
+        mod.api_route_calls.append(
+            PendingApiRouteCall(
+                module=mod.module,
+                file=mod.file,
+                target_var=target_var,
+                path_expr=path_expr,
+                endpoint_expr=endpoint_expr,
+                methods=methods,
+                tags=tags,
+                dependencies=deps,
+                line=call.lineno,
+                local_funcs=dict(local_funcs) if local_funcs else {},
             )
         )
 
@@ -975,6 +1052,51 @@ class RepositoryAnalyzer:
         return None
 
     def _discover_routes(self) -> None:
+        # Resolve imperative add_api_route(...) calls now that all modules are indexed.
+        for mod in self.modules_by_file.values():
+            for pending in mod.api_route_calls:
+                if pending.path_expr is None:
+                    self.warnings.append(
+                        f"Skipped add_api_route without path in {pending.file}:{pending.line}"
+                    )
+                    continue
+                local_path = self._resolve_prefix_expr(mod, pending.path_expr)
+                if local_path is None:
+                    self.warnings.append(
+                        f"Skipped dynamic route path in {pending.file}:{pending.line}"
+                    )
+                    continue
+                fn_rec: FunctionRecord | None = None
+                if (
+                    isinstance(pending.endpoint_expr, ast.Name)
+                    and pending.endpoint_expr.id in pending.local_funcs
+                ):
+                    fn_rec = pending.local_funcs[pending.endpoint_expr.id]
+                elif pending.endpoint_expr is not None:
+                    dotted = _dotted_name(pending.endpoint_expr)
+                    if dotted:
+                        sym, _ = self._resolve_dotted_in_module(mod, dotted)
+                        if isinstance(sym, FunctionRecord):
+                            fn_rec = sym
+                if fn_rec is None:
+                    self.warnings.append(
+                        f"Skipped add_api_route without resolvable endpoint in {pending.file}:{pending.line}"
+                    )
+                    continue
+                mod.route_hits.append(
+                    RouteDecoratorHit(
+                        module=pending.module,
+                        file=pending.file,
+                        target_var=pending.target_var,
+                        methods=pending.methods,
+                        local_path=local_path,
+                        decorator_line=pending.line,
+                        tags=pending.tags,
+                        dependencies=pending.dependencies,
+                        handler=fn_rec,
+                    )
+                )
+
         # Build mount graph: (module, var_name) -> list[(child_key, IncludeRouterCall)]
         children: dict[tuple[str, str], list[tuple[tuple[str, str], IncludeRouterCall]]] = {}
         app_roots: list[tuple[str, str]] = []
