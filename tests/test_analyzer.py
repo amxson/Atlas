@@ -490,6 +490,48 @@ app.include_router(ws_router, prefix="/api")
     assert {"WS /api/ws/chat", "verify_ws_token", "check_jwt", "handle_chat"} <= labels
 
 
+def test_extracts_response_model_and_status_code():
+    files = {
+        "main.py": """
+from fastapi import FastAPI, status
+
+app = FastAPI()
+
+
+class ItemOut:
+    pass
+
+
+@app.get("/items", response_model=list[ItemOut], status_code=200)
+def list_items():
+    return []
+
+
+@app.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+def delete_item(item_id: str):
+    return None
+
+
+def enqueue_item():
+    return {}
+
+
+app.add_api_route("/queue", enqueue_item, methods=["POST"], response_model=ItemOut, status_code=202)
+"""
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("meta-id")
+    by_path = {r.path: r for r in summary.routes}
+
+    assert by_path["/items"].response_model == "list[ItemOut]"
+    assert by_path["/items"].status_code == "200"
+    assert by_path["/items/{item_id}"].response_model is None
+    assert by_path["/items/{item_id}"].status_code == "status.HTTP_204_NO_CONTENT"
+    assert by_path["/queue"].response_model == "ItemOut"
+    assert by_path["/queue"].status_code == "202"
+
+
+
 
 
 

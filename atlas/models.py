@@ -55,6 +55,8 @@ class RouteSummary(BaseModel):
     decorator_line: int
     tags: list[str] = Field(default_factory=list)
     summary: str | None = None
+    response_model: str | None = None
+    status_code: str | None = None
     github_url: str | None = None
     prefix_chain: list[str] = Field(default_factory=list)
 

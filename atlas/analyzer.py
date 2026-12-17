@@ -148,6 +148,8 @@ class RouteDecoratorHit:
     tags: list[str]
     dependencies: list[tuple[str, ast.expr, int]]
     handler: FunctionRecord
+    response_model: str | None = None
+    status_code: str | None = None
 
 
 @dataclass
@@ -162,6 +164,8 @@ class PendingApiRouteCall:
     dependencies: list[tuple[str, ast.expr, int]]
     line: int
     local_funcs: dict[str, FunctionRecord] = field(default_factory=dict)
+    response_model: str | None = None
+    status_code: str | None = None
 
 
 @dataclass
@@ -823,6 +827,8 @@ class RepositoryAnalyzer:
         methods: list[str] = []
         tags: list[str] = []
         deps: list[tuple[str, ast.expr, int]] = []
+        response_model: str | None = None
+        status_code: str | None = None
 
         for kw in call.keywords:
             if kw.arg == "path" and path_expr is None:
@@ -835,6 +841,10 @@ class RepositoryAnalyzer:
                 tags = _eval_str_list(kw.value, mod.string_consts)
             elif kw.arg == "dependencies":
                 deps.extend(_extract_depends_from_list(kw.value, mod))
+            elif kw.arg == "response_model":
+                response_model = self._format_response_model(kw.value)
+            elif kw.arg == "status_code":
+                status_code = self._format_status_code(kw.value)
 
         if is_websocket:
             methods = ["WS"]
@@ -853,8 +863,31 @@ class RepositoryAnalyzer:
                 dependencies=deps,
                 line=call.lineno,
                 local_funcs=dict(local_funcs) if local_funcs else {},
+                response_model=response_model,
+                status_code=status_code,
             )
         )
+
+    def _format_response_model(self, expr: ast.expr) -> str | None:
+        try:
+            text = ast.unparse(expr).strip()
+        except Exception:
+            return None
+        if not text or text == "None":
+            return None
+        return text if len(text) <= 80 else text[:77] + "..."
+
+    def _format_status_code(self, expr: ast.expr) -> str | None:
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, int):
+            return str(expr.value)
+        dotted = _dotted_name(expr)
+        if dotted:
+            return dotted
+        try:
+            text = ast.unparse(expr).strip()
+        except Exception:
+            return None
+        return text or None
 
     def _collect_route_decorators(
         self,
@@ -886,6 +919,8 @@ class RepositoryAnalyzer:
             )
             tags: list[str] = []
             deps: list[tuple[str, ast.expr, int]] = []
+            response_model: str | None = None
+            status_code: str | None = None
 
             for kw in dec.keywords:
                 if kw.arg == "path" and path_expr is None:
@@ -896,6 +931,10 @@ class RepositoryAnalyzer:
                     tags = _eval_str_list(kw.value, mod.string_consts)
                 elif kw.arg == "dependencies":
                     deps.extend(_extract_depends_from_list(kw.value, mod))
+                elif kw.arg == "response_model":
+                    response_model = self._format_response_model(kw.value)
+                elif kw.arg == "status_code":
+                    status_code = self._format_status_code(kw.value)
 
             if attr == "api_route" and not methods:
                 methods = ["GET"]
@@ -924,6 +963,8 @@ class RepositoryAnalyzer:
                     tags=tags,
                     dependencies=deps,
                     handler=fn,
+                    response_model=response_model,
+                    status_code=status_code,
                 )
             )
 
@@ -1101,6 +1142,8 @@ class RepositoryAnalyzer:
                         tags=pending.tags,
                         dependencies=pending.dependencies,
                         handler=fn_rec,
+                        response_model=pending.response_model,
+                        status_code=pending.status_code,
                     )
                 )
 
@@ -1235,6 +1278,8 @@ class RepositoryAnalyzer:
                             decorator_line=hit.decorator_line,
                             tags=combined_tags,
                             summary=doc_first,
+                            response_model=hit.response_model,
+                            status_code=hit.status_code,
                             github_url=self.github_line_url(
                                 hit.file, hit.decorator_line
                             ),
