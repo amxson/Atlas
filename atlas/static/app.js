@@ -14,6 +14,9 @@ const els = {
   urlInput: document.getElementById("repo-url-input"),
   analyzeBtn: document.getElementById("analyze-btn"),
   sampleBtn: document.getElementById("sample-btn"),
+  shortcutsBtn: document.getElementById("shortcuts-btn"),
+  shortcutsModal: document.getElementById("shortcuts-modal"),
+  shortcutsClose: document.getElementById("shortcuts-close"),
   errorBanner: document.getElementById("error-banner"),
   errorText: document.getElementById("error-text"),
   errorDismiss: document.getElementById("error-dismiss"),
@@ -725,8 +728,32 @@ window.addEventListener("resize", () => {
 els.lessonPrev.addEventListener("click", () => renderLessonStep(state.stepIndex - 1));
 els.lessonNext.addEventListener("click", () => renderLessonStep(state.stepIndex + 1));
 
+function setShortcutsOpen(open) {
+  els.shortcutsModal.hidden = !open;
+  els.shortcutsBtn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    els.shortcutsClose.focus();
+  }
+}
+
+els.shortcutsBtn.addEventListener("click", () =>
+  setShortcutsOpen(els.shortcutsModal.hidden)
+);
+els.shortcutsClose.addEventListener("click", () => setShortcutsOpen(false));
+els.shortcutsModal.addEventListener("click", (e) => {
+  if (e.target === els.shortcutsModal) {
+    setShortcutsOpen(false);
+  }
+});
+
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (!els.shortcutsModal.hidden && e.key === "Escape") {
+    e.preventDefault();
+    setShortcutsOpen(false);
+    return;
+  }
 
   const target = e.target;
   if (target === els.routeFilter && e.key === "Escape") {
@@ -744,6 +771,12 @@ document.addEventListener("keydown", (e) => {
     tag === "SELECT" ||
     target?.isContentEditable
   ) {
+    return;
+  }
+
+  if (e.key === "?") {
+    e.preventDefault();
+    setShortcutsOpen(els.shortcutsModal.hidden);
     return;
   }
 
