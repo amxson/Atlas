@@ -118,19 +118,7 @@ const state = {
 const renderer = new GraphRenderer(els.graphWrap, {
   onSelectNode: (node) => {
     showNodeEvidence(node);
-    if (e.key === "f" && state.routeDetail) {
-    e.preventDefault();
-    renderer.fitToContainer();
-    return;
-  }
-
-  if (e.key === "v" && state.routeDetail) {
-    e.preventDefault();
-    toggleOrientation();
-    return;
-  }
-
-  const steps = state.routeDetail?.lesson || [];
+    const steps = state.routeDetail?.lesson || [];
     const idx = findStepIndexForSelection(steps, { nodeId: node.id });
     if (idx >= 0) {
       renderLessonStep(idx, { syncGraph: false, scrollIntoView: true });
@@ -138,19 +126,7 @@ const renderer = new GraphRenderer(els.graphWrap, {
   },
   onSelectEdge: (edge) => {
     showEdgeEvidence(edge);
-    if (e.key === "f" && state.routeDetail) {
-    e.preventDefault();
-    renderer.fitToContainer();
-    return;
-  }
-
-  if (e.key === "v" && state.routeDetail) {
-    e.preventDefault();
-    toggleOrientation();
-    return;
-  }
-
-  const steps = state.routeDetail?.lesson || [];
+    const steps = state.routeDetail?.lesson || [];
     const idx = findStepIndexForSelection(steps, {
       edgeId: edge.id,
       nodeId: edge.target,
@@ -640,18 +616,6 @@ function renderLessonStep(
   index,
   { syncGraph = true, scrollIntoView = false } = {}
 ) {
-  if (e.key === "f" && state.routeDetail) {
-    e.preventDefault();
-    renderer.fitToContainer();
-    return;
-  }
-
-  if (e.key === "v" && state.routeDetail) {
-    e.preventDefault();
-    toggleOrientation();
-    return;
-  }
-
   const steps = state.routeDetail?.lesson || [];
   els.tabLessonCount.textContent = String(steps.length);
   if (steps.length === 0) {
