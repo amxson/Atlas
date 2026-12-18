@@ -39,6 +39,7 @@ def test_health_and_static_assets():
     assert "Atlas" in home.text
 
     assert client.get("/static/app.js").status_code == 200
+    assert client.get("/static/export.js").status_code == 200
     assert client.get("/static/graph.js").status_code == 200
     assert client.get("/static/layout.js").status_code == 200
     assert client.get("/static/navigation.js").status_code == 200

@@ -1,4 +1,5 @@
 import { GraphRenderer } from "./graph.js";
+import { graphToMermaid, routeDetailToJson } from "./export.js";
 import {
   findStepIndexForSelection,
   groupRoutesByTagOrPrefix,
@@ -42,6 +43,8 @@ const els = {
   zoomFitBtn: document.getElementById("zoom-fit-btn"),
   zoomLabel: document.getElementById("zoom-label"),
   orientBtn: document.getElementById("orient-btn"),
+  exportMermaidBtn: document.getElementById("export-mermaid-btn"),
+  exportJsonBtn: document.getElementById("export-json-btn"),
   graphTruncatedNote: document.getElementById("graph-truncated-note"),
   graphWrap: document.getElementById("graph-svg-wrap"),
   evidenceKind: document.getElementById("evidence-kind"),
@@ -645,6 +648,27 @@ els.orientBtn.addEventListener("click", () => {
     state.orientation === "horizontal" ? "vertical" : "horizontal";
   updateOrientButton();
   renderer.setOrientation(state.orientation);
+});
+els.exportMermaidBtn.addEventListener("click", () => {
+  if (!state.routeDetail) return;
+  const mermaid = graphToMermaid(state.routeDetail.route, state.routeDetail.graph);
+  copyTextWithFeedback(els.exportMermaidBtn, mermaid, "Mermaid");
+});
+els.exportJsonBtn.addEventListener("click", () => {
+  if (!state.routeDetail) return;
+  const jsonText = routeDetailToJson(state.routeDetail);
+  const blob = new Blob([jsonText], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const slug = `${state.routeDetail.route.method}_${state.routeDetail.route.path}`
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  a.href = url;
+  a.download = `atlas_${slug || "route"}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 });
 
 window.addEventListener("resize", () => {
