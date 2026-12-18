@@ -6,6 +6,7 @@ import zipfile
 
 from fastapi.testclient import TestClient
 import httpx
+import pytest
 
 from atlas.app import create_app
 from atlas.github import (
@@ -169,5 +170,29 @@ def test_search_routes_by_dependency_and_called_symbol():
 
     missing_aid = client.get("/api/analyses/nope/search", params={"q": "get_db"})
     assert missing_aid.status_code == 404
+
+
+def test_cli_list_routes_and_export_mermaid(capsys):
+    from atlas.__main__ import main
+
+    with pytest.raises(SystemExit) as missing_dir_exc:
+        main(["--list-routes"])
+    assert missing_dir_exc.value.code == 2
+
+    main(["--dir", str(FIXTURE_DIR), "--list-routes"])
+    list_out = capsys.readouterr().out
+    assert "/api/v1/books/{book_id}" in list_out
+    assert "GET" in list_out
+
+    main(["--dir", str(FIXTURE_DIR), "--export-mermaid", "/api/v1/books/{book_id}"])
+    mermaid_out = capsys.readouterr().out
+    assert "flowchart LR" in mermaid_out
+    assert "GET /api/v1/books/{book_id}" in mermaid_out
+    assert "classDef routeNode" in mermaid_out
+
+    with pytest.raises(SystemExit) as no_match_exc:
+        main(["--dir", str(FIXTURE_DIR), "--export-mermaid", "/does/not/exist"])
+    assert no_match_exc.value.code == 1
+
 
 
