@@ -141,3 +141,17 @@ class AnalysisSummary(BaseModel):
     stats: AnalysisStats
     warnings: list[str] = Field(default_factory=list)
     routes: list[RouteSummary]
+
+
+class RouteSearchMatch(BaseModel):
+    """Matching route and any matching dependency or called symbol labels."""
+
+    route_id: str
+    matched_symbols: list[str] = Field(default_factory=list)
+
+
+class RouteSearchResponse(BaseModel):
+    """Response payload for searching routes and called symbols."""
+
+    query: str
+    matches: list[RouteSearchMatch] = Field(default_factory=list)

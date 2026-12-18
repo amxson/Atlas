@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 import uuid
@@ -21,13 +21,21 @@ from atlas.github import (
     parse_github_url,
 )
 from atlas.lesson import build_lesson
-from atlas.models import AnalysisSummary, RepoMetadata, RouteDetail
+from atlas.models import (
+    AnalysisSummary,
+    RepoMetadata,
+    RouteDetail,
+    RouteGraph,
+    RouteSearchMatch,
+    RouteSearchResponse,
+)
 
 
 @dataclass
 class CachedAnalysis:
     summary: AnalysisSummary
     analyzer: RepositoryAnalyzer
+    route_graphs: dict[str, RouteGraph] = field(default_factory=dict)
 
 
 class AnalysisService:
@@ -120,6 +128,15 @@ class AnalysisService:
         self._store(CachedAnalysis(summary=summary, analyzer=analyzer))
         return summary
 
+    def _get_or_build_graph(
+        self, cached: CachedAnalysis, route_id: str
+    ) -> RouteGraph:
+        graph = cached.route_graphs.get(route_id)
+        if graph is None:
+            graph = cached.analyzer.build_route_graph(route_id)
+            cached.route_graphs[route_id] = graph
+        return graph
+
     def get_route_detail(self, analysis_id: str, route_id: str) -> RouteDetail:
         cached = self._cache.get(analysis_id)
         if cached is None:
@@ -132,6 +149,58 @@ class AnalysisService:
         if entry is None:
             raise RepoNotFoundError("Requested route was not found in this analysis.")
 
-        graph = cached.analyzer.build_route_graph(route_id)
+        graph = self._get_or_build_graph(cached, route_id)
         lesson = build_lesson(entry.summary, graph)
         return RouteDetail(route=entry.summary, graph=graph, lesson=lesson)
+
+    def search_routes(self, analysis_id: str, query: str) -> RouteSearchResponse:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+
+        cleaned = (query or "").strip()
+        q = cleaned.lower()
+        if not q:
+            return RouteSearchResponse(
+                query="",
+                matches=[
+                    RouteSearchMatch(route_id=r.id) for r in cached.summary.routes
+                ],
+            )
+
+        matches: list[RouteSearchMatch] = []
+        for route in cached.summary.routes:
+            meta_fields = [
+                route.path,
+                route.method,
+                route.handler_name,
+                route.file,
+                *route.tags,
+            ]
+            meta_matched = any(q in field.lower() for field in meta_fields if field)
+
+            matched_symbols: list[str] = []
+            graph = self._get_or_build_graph(cached, route.id)
+            for node in graph.nodes:
+                if node.kind == "route":
+                    continue
+                if (
+                    q in node.label.lower()
+                    or q in node.qualname.lower()
+                    or (node.file and q in node.file.lower())
+                ):
+                    if node.label not in matched_symbols:
+                        matched_symbols.append(node.label)
+
+            if meta_matched or matched_symbols:
+                matches.append(
+                    RouteSearchMatch(
+                        route_id=route.id,
+                        matched_symbols=matched_symbols[:4],
+                    )
+                )
+
+        return RouteSearchResponse(query=cleaned, matches=matches)

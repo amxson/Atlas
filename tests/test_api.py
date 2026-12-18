@@ -137,3 +137,37 @@ def test_local_directory_endpoint_and_cli_parser():
     assert args.dir == FIXTURE_DIR
     assert args.port == 9001
 
+
+def test_search_routes_by_dependency_and_called_symbol():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+
+    local_payload = client.get("/api/local").json()
+    aid = local_payload["analysis_id"]
+
+    res = client.get(f"/api/analyses/{aid}/search", params={"q": "add_book"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["query"] == "add_book"
+    assert len(data["matches"]) >= 1
+    assert any(
+        any("add_book" in sym for sym in match["matched_symbols"])
+        for match in data["matches"]
+    )
+
+    dep_res = client.get(f"/api/analyses/{aid}/search", params={"q": "get_db"})
+    assert dep_res.status_code == 200
+    assert any(
+        "get_db" in match["matched_symbols"] for match in dep_res.json()["matches"]
+    )
+
+    miss = client.get(
+        f"/api/analyses/{aid}/search", params={"q": "nonexistent_symbol_xyz"}
+    )
+    assert miss.status_code == 200
+    assert miss.json()["matches"] == []
+
+    missing_aid = client.get("/api/analyses/nope/search", params={"q": "get_db"})
+    assert missing_aid.status_code == 404
+
+
