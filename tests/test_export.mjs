@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { graphToMermaid, routeDetailToJson } from "../atlas/static/export.js";
+import {
+  graphToMermaid,
+  routeDetailToJson,
+  serializeStandaloneSvg,
+} from "../atlas/static/export.js";
 
 test("graphToMermaid renders flowchart with resolved and dashed unresolved edges", () => {
   const route = { method: "DELETE", path: "/notes/{id}" };
@@ -52,4 +56,19 @@ test("graphToMermaid and routeDetailToJson handle empty payloads cleanly", () =>
   const json = routeDetailToJson({ route: { path: "/ping" }, graph: { nodes: [] } });
   const parsed = JSON.parse(json);
   assert.equal(parsed.route.path, "/ping");
+});
+
+test("serializeStandaloneSvg embeds styles, backdrop, title, and XML header", () => {
+  const doc = serializeStandaloneSvg(
+    '<svg class="atlas-svg" viewBox="0 0 800 420"><g class="nodes-layer"></g></svg>',
+    { width: 800, height: 420, title: "GET /books & <all>" }
+  );
+  assert.ok(doc.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<svg'));
+  assert.ok(doc.includes('xmlns="http://www.w3.org/2000/svg"'));
+  assert.ok(doc.includes('width="800"'));
+  assert.ok(doc.includes('height="420"'));
+  assert.ok(doc.includes("<title>GET /books &amp; &lt;all&gt;</title>"));
+  assert.ok(doc.includes("<style>"));
+  assert.ok(doc.includes('fill="#f8f5ef"'));
+  assert.ok(doc.includes('<g class="nodes-layer"></g></svg>'));
 });

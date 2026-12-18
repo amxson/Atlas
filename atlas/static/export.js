@@ -68,3 +68,75 @@ export function graphToMermaid(route, graph) {
 export function routeDetailToJson(detail) {
   return JSON.stringify(detail || {}, null, 2);
 }
+
+function escapeXmlText(text) {
+  return String(text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+const STANDALONE_SVG_STYLE = [
+  "text { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }",
+  ".node-badge-text, .node-sub, .edge-pill text { font-family: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace; }",
+  ".graph-node .node-box { fill: #fffdf9; stroke: #9c9283; stroke-width: 1.4; }",
+  ".graph-node .node-accent { fill: #334155; }",
+  ".graph-node.kind-route .node-box { fill: #fff3ed; stroke: #c2410c; stroke-width: 1.8; }",
+  ".graph-node.kind-route .node-accent, .graph-node.kind-route .node-badge-text { fill: #c2410c; }",
+  ".graph-node.kind-dependency .node-box { fill: #eefaf7; stroke: #0f766e; }",
+  ".graph-node.kind-dependency .node-accent, .graph-node.kind-dependency .node-badge-text { fill: #0f766e; }",
+  ".graph-node.kind-unresolved .node-box { fill: #fef9ec; stroke: #b45309; stroke-dasharray: 5 4; }",
+  ".graph-node.kind-unresolved .node-accent { fill: #b45309; }",
+  ".graph-node.kind-unresolved .node-badge-text { fill: #92400e; }",
+  ".graph-node.is-selected .node-box { stroke: #c2410c; stroke-width: 2.6; }",
+  ".graph-node.is-dimmed { opacity: 0.28; }",
+  ".node-badge-text { font-size: 9.2px; font-weight: 700; letter-spacing: 0.06em; fill: #625b52; }",
+  ".node-title { font-size: 13px; font-weight: 700; fill: #181615; }",
+  ".node-sub { font-size: 10.2px; fill: #625b52; }",
+  ".graph-edge.is-dimmed { opacity: 0.22; }",
+  ".edge-hit { fill: none; stroke: transparent; }",
+  ".edge-line { fill: none; stroke: #625b52; stroke-width: 1.7; }",
+  ".edge-line.is-depends { stroke: #0f766e; }",
+  ".edge-line.is-unresolved { stroke: #b45309; stroke-dasharray: 5 4; }",
+  ".graph-edge.is-selected .edge-line { stroke: #c2410c; stroke-width: 2.6; }",
+  ".edge-pill rect { fill: #fffdf9; stroke: #bfb5a2; stroke-width: 1.1; }",
+  ".graph-edge.is-selected .edge-pill rect { fill: #fff3ed; stroke: #c2410c; stroke-width: 1.4; }",
+  ".edge-pill text { font-size: 10px; font-weight: 700; fill: #181615; }",
+].join(" ");
+
+/**
+ * Wrap raw SVG markup with embedded Atlas styling and a solid backdrop for standalone viewing.
+ * @param {string} svgMarkup
+ * @param {{ width?: number, height?: number, title?: string }} [options]
+ * @returns {string}
+ */
+export function serializeStandaloneSvg(
+  svgMarkup,
+  { width = 960, height = 540, title = "" } = {}
+) {
+  const raw = String(svgMarkup || "").trim();
+  const match = raw.match(/<svg\b([^>]*)>([\s\S]*)<\/svg>/i);
+  const w = Math.max(1, Math.round(Number(width) || 960));
+  const h = Math.max(1, Math.round(Number(height) || 540));
+
+  let attrs = match ? match[1] : ` viewBox="0 0 ${w} ${h}"`;
+  const inner = match ? match[2] : "";
+  if (!/\bxmlns\s*=/.test(attrs)) {
+    attrs += ' xmlns="http://www.w3.org/2000/svg"';
+  }
+  if (!/\bwidth\s*=/.test(attrs)) {
+    attrs += ` width="${w}"`;
+  }
+  if (!/\bheight\s*=/.test(attrs)) {
+    attrs += ` height="${h}"`;
+  }
+  if (!/\bviewBox\s*=/.test(attrs)) {
+    attrs += ` viewBox="0 0 ${w} ${h}"`;
+  }
+
+  const titleEl = title ? `<title>${escapeXmlText(title)}</title>` : "";
+  const styleEl = `<style>${STANDALONE_SVG_STYLE}</style>`;
+  const bgEl = '<rect width="100%" height="100%" fill="#f8f5ef" />';
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg${attrs}>${titleEl}${styleEl}${bgEl}${inner}</svg>`;
+}

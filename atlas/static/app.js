@@ -1,6 +1,10 @@
 import { GraphRenderer } from "./graph.js";
 import { filterGraphByMode } from "./layout.js";
-import { graphToMermaid, routeDetailToJson } from "./export.js";
+import {
+  graphToMermaid,
+  routeDetailToJson,
+  serializeStandaloneSvg,
+} from "./export.js";
 import {
   buildHashState,
   filterRoutes,
@@ -52,6 +56,7 @@ const els = {
   zoomLabel: document.getElementById("zoom-label"),
   orientBtn: document.getElementById("orient-btn"),
   exportMermaidBtn: document.getElementById("export-mermaid-btn"),
+  exportSvgBtn: document.getElementById("export-svg-btn"),
   exportJsonBtn: document.getElementById("export-json-btn"),
   graphFilterBar: document.getElementById("graph-filter-bar"),
   graphTruncatedNote: document.getElementById("graph-truncated-note"),
@@ -790,26 +795,55 @@ els.orientBtn.addEventListener("click", () => {
   updateOrientButton();
   renderer.setOrientation(state.orientation);
 });
+function routeExportSlug(route) {
+  return `${route.method}_${route.path}`
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function downloadTextFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 els.exportMermaidBtn.addEventListener("click", () => {
   if (!state.routeDetail) return;
   const mermaid = graphToMermaid(state.routeDetail.route, state.routeDetail.graph);
   copyTextWithFeedback(els.exportMermaidBtn, mermaid, "Mermaid");
 });
+els.exportSvgBtn.addEventListener("click", () => {
+  if (!state.routeDetail || !renderer.svg || !renderer.layout) return;
+  const clone = renderer.svg.cloneNode(true);
+  const w = Math.max(320, Math.ceil(renderer.layout.width));
+  const h = Math.max(180, Math.ceil(renderer.layout.height));
+  clone.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  clone.setAttribute("width", String(w));
+  clone.setAttribute("height", String(h));
+  const vp = clone.querySelector(".svg-viewport");
+  if (vp) {
+    vp.setAttribute("transform", "translate(0, 0) scale(1)");
+  }
+  const rawSvg = new XMLSerializer().serializeToString(clone);
+  const svgDoc = serializeStandaloneSvg(rawSvg, {
+    width: w,
+    height: h,
+    title: `${state.routeDetail.route.method} ${state.routeDetail.route.path}`,
+  });
+  const slug = routeExportSlug(state.routeDetail.route);
+  downloadTextFile(`atlas_${slug || "route"}.svg`, svgDoc, "image/svg+xml;charset=utf-8");
+});
 els.exportJsonBtn.addEventListener("click", () => {
   if (!state.routeDetail) return;
   const jsonText = routeDetailToJson(state.routeDetail);
-  const blob = new Blob([jsonText], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  const slug = `${state.routeDetail.route.method}_${state.routeDetail.route.path}`
-    .replace(/[^A-Za-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  a.href = url;
-  a.download = `atlas_${slug || "route"}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  const slug = routeExportSlug(state.routeDetail.route);
+  downloadTextFile(`atlas_${slug || "route"}.json`, jsonText, "application/json");
 });
 
 window.addEventListener("resize", () => {
