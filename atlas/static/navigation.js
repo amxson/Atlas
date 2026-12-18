@@ -77,3 +77,47 @@ export function groupRoutesByTagOrPrefix(routes) {
 
   return keys.map((key) => ({ key, routes: buckets.get(key) }));
 }
+
+/**
+ * Parse `#repo=...&route=...&step=...` from a URL hash string.
+ * @param {string} rawHash
+ * @returns {{ repo: string|null, route: string|null, step: number|null }}
+ */
+export function parseHashState(rawHash) {
+  const cleaned = String(rawHash || "").replace(/^#/, "");
+  if (!cleaned) {
+    return { repo: null, route: null, step: null };
+  }
+  const params = new URLSearchParams(cleaned);
+  const repo = params.get("repo")?.trim() || null;
+  const route = params.get("route")?.trim() || null;
+  const rawStep = params.get("step");
+  let step = null;
+  if (rawStep !== null && rawStep.trim() !== "") {
+    const parsed = Number.parseInt(rawStep, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      step = parsed;
+    }
+  }
+  return { repo, route, step };
+}
+
+/**
+ * Build a normalized `#repo=...&route=...&step=...` URL hash string.
+ * @param {{ repo?: string|null, route?: string|null, step?: number|null }} [state]
+ * @returns {string}
+ */
+export function buildHashState({ repo = null, route = null, step = null } = {}) {
+  const params = new URLSearchParams();
+  if (repo && String(repo).trim()) {
+    params.set("repo", String(repo).trim());
+  }
+  if (route && String(route).trim()) {
+    params.set("route", String(route).trim());
+  }
+  if (Number.isInteger(step) && step >= 1) {
+    params.set("step", String(step));
+  }
+  const qs = params.toString();
+  return qs ? `#${qs}` : "";
+}

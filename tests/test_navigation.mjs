@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  buildHashState,
   findStepIndexForSelection,
   groupRoutesByTagOrPrefix,
+  parseHashState,
 } from "../atlas/static/navigation.js";
 
 const SAMPLE_STEPS = [
@@ -74,4 +76,26 @@ test("groupRoutesByTagOrPrefix groups by tag, prefix_chain, path segment, and ro
 
   const rootOnly = groupRoutesByTagOrPrefix([{ id: "r", path: "/", tags: [], prefix_chain: [] }]);
   assert.deepEqual(rootOnly.map((g) => g.key), ["root"]);
+});
+
+test("buildHashState and parseHashState roundtrip repo, route, and step", () => {
+  const hash = buildHashState({
+    repo: "https://github.com/testdrivenio/fastapi-crud-async",
+    route: "abc123",
+    step: 4,
+  });
+  assert.ok(hash.startsWith("#"));
+  assert.deepEqual(parseHashState(hash), {
+    repo: "https://github.com/testdrivenio/fastapi-crud-async",
+    route: "abc123",
+    step: 4,
+  });
+
+  assert.equal(buildHashState({}), "");
+  assert.deepEqual(parseHashState(""), { repo: null, route: null, step: null });
+  assert.deepEqual(parseHashState("#repo=https%3A%2F%2Fgithub.com%2Fa%2Fb&step=0"), {
+    repo: "https://github.com/a/b",
+    route: null,
+    step: null,
+  });
 });

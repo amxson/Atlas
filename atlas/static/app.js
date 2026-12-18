@@ -1,8 +1,10 @@
 import { GraphRenderer } from "./graph.js";
 import { graphToMermaid, routeDetailToJson } from "./export.js";
 import {
+  buildHashState,
   findStepIndexForSelection,
   groupRoutesByTagOrPrefix,
+  parseHashState,
 } from "./navigation.js";
 
 const SAMPLE_REPO_URL = "https://github.com/testdrivenio/fastapi-crud-async";
@@ -71,6 +73,7 @@ const els = {
 
 const state = {
   analysis: null,
+  repoUrl: "",
   selectedRouteId: null,
   routeDetail: null,
   stepIndex: 0,
@@ -412,6 +415,8 @@ function renderLessonStep(
     activeBtn.scrollIntoView({ block: "nearest" });
   }
 
+  syncUrlHash();
+
   if (!syncGraph) {
     return;
   }
@@ -506,7 +511,24 @@ function renderRouteMetaStrip(route, graph) {
   strip.hidden = strip.childElementCount === 0;
 }
 
-async function selectRoute(routeId, { switchMobileTab = false } = {}) {
+function syncUrlHash() {
+  if (!state.analysis || state.analysis.repo?.source_type !== "github" || !state.repoUrl) {
+    return;
+  }
+  const hash = buildHashState({
+    repo: state.repoUrl,
+    route: state.selectedRouteId,
+    step: state.routeDetail ? state.stepIndex + 1 : null,
+  });
+  if (hash && window.location.hash !== hash) {
+    window.history.replaceState(null, "", hash);
+  }
+}
+
+async function selectRoute(
+  routeId,
+  { switchMobileTab = false, initialStep = null } = {}
+) {
   if (!state.analysis) return;
   state.selectedRouteId = routeId;
   renderRoutesList();
@@ -541,13 +563,18 @@ async function selectRoute(routeId, { switchMobileTab = false } = {}) {
 
     renderer.setGraph(data.graph, state.orientation);
     renderLessonList();
-    renderLessonStep(0);
+    const startIdx =
+      Number.isInteger(initialStep) && initialStep >= 1 ? initialStep - 1 : 0;
+    renderLessonStep(startIdx);
   } catch (err) {
     showError(`Failed loading route details: ${err.message}`);
   }
 }
 
-async function handleAnalyze(url) {
+async function handleAnalyze(
+  url,
+  { initialRouteId = null, initialStep = null } = {}
+) {
   clearError();
   setLoading(true);
   try {
@@ -563,6 +590,7 @@ async function handleAnalyze(url) {
     }
 
     state.analysis = data;
+    state.repoUrl = url;
     state.selectedRouteId = null;
     state.routeDetail = null;
     els.routeFilter.value = "";
@@ -592,7 +620,15 @@ async function handleAnalyze(url) {
 
     renderRoutesList();
     if (data.routes.length > 0) {
-      await selectRoute(data.routes[0].id);
+      const targetRoute =
+        initialRouteId && data.routes.some((r) => r.id === initialRouteId)
+          ? initialRouteId
+          : data.routes[0].id;
+      await selectRoute(targetRoute, {
+        initialStep: targetRoute === initialRouteId ? initialStep : null,
+      });
+    } else {
+      syncUrlHash();
     }
     if (window.innerWidth <= 860) {
       setMobileTab("routes");
@@ -742,3 +778,12 @@ for (const btn of els.mobileTabs.querySelectorAll(".tab-btn")) {
 
 updateOrientButton();
 setMobileTab("routes");
+
+const initialHash = parseHashState(window.location.hash);
+if (initialHash.repo) {
+  els.urlInput.value = initialHash.repo;
+  handleAnalyze(initialHash.repo, {
+    initialRouteId: initialHash.route,
+    initialStep: initialHash.step,
+  });
+}
