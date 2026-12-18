@@ -338,3 +338,50 @@ export function computeConnectedNeighborhood(
 
   return { active: false, nodeIds, edgeIds };
 }
+
+/**
+ * Filter a RouteGraph to focus on all, resolved, or unresolved nodes and edges.
+ * @param {object} graph
+ * @param {"all"|"resolved"|"unresolved"} [mode="all"]
+ */
+export function filterGraphByMode(graph, mode = "all") {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  if (mode !== "resolved" && mode !== "unresolved") {
+    return { ...graph, nodes, edges };
+  }
+
+  const isRoot = (n) => n.kind === "route" || n.depth === 0;
+  if (mode === "resolved") {
+    const keptIds = new Set(
+      nodes.filter((n) => isRoot(n) || n.resolved).map((n) => n.id)
+    );
+    return {
+      ...graph,
+      nodes: nodes.filter((n) => keptIds.has(n.id)),
+      edges: edges.filter(
+        (e) => e.resolved && keptIds.has(e.source) && keptIds.has(e.target)
+      ),
+    };
+  }
+
+  const unresolvedNodeIds = new Set(
+    nodes.filter((n) => !n.resolved).map((n) => n.id)
+  );
+  const keptEdges = edges.filter(
+    (e) => !e.resolved || unresolvedNodeIds.has(e.target)
+  );
+  const keptIds = new Set(nodes.filter((n) => isRoot(n)).map((n) => n.id));
+  for (const id of unresolvedNodeIds) {
+    keptIds.add(id);
+  }
+  for (const edge of keptEdges) {
+    keptIds.add(edge.source);
+    keptIds.add(edge.target);
+  }
+  return {
+    ...graph,
+    nodes: nodes.filter((n) => keptIds.has(n.id)),
+    edges: keptEdges.filter((e) => keptIds.has(e.source) && keptIds.has(e.target)),
+  };
+}

@@ -757,9 +757,38 @@ button:disabled {
 }
 
 .truncated-note {
-  margin-left: auto;
   color: var(--amber);
   font-weight: 600;
+}
+
+.graph-filter-bar {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.graph-filter-btn {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  font-weight: 700;
+}
+
+.graph-filter-btn:hover {
+  background: var(--surface-tint);
+  color: var(--text);
+}
+
+.graph-filter-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 
 .graph-svg-wrap {

@@ -1,4 +1,5 @@
 import { GraphRenderer } from "./graph.js";
+import { filterGraphByMode } from "./layout.js";
 import { graphToMermaid, routeDetailToJson } from "./export.js";
 import {
   buildHashState,
@@ -52,6 +53,7 @@ const els = {
   orientBtn: document.getElementById("orient-btn"),
   exportMermaidBtn: document.getElementById("export-mermaid-btn"),
   exportJsonBtn: document.getElementById("export-json-btn"),
+  graphFilterBar: document.getElementById("graph-filter-bar"),
   graphTruncatedNote: document.getElementById("graph-truncated-note"),
   graphWrap: document.getElementById("graph-svg-wrap"),
   evidenceKind: document.getElementById("evidence-kind"),
@@ -86,6 +88,7 @@ const state = {
   userPinnedOrientation: false,
   groupRoutes: false,
   methodFilter: "ALL",
+  graphFilter: "all",
   currentLocation: "",
   currentGithubUrl: "",
   mobileTab: "routes",
@@ -147,6 +150,15 @@ function setMobileTab(tab) {
 function updateOrientButton() {
   els.orientBtn.textContent =
     state.orientation === "horizontal" ? "Vertical" : "Horizontal";
+}
+
+function updateGraphFilterButtons() {
+  if (!els.graphFilterBar) return;
+  for (const btn of els.graphFilterBar.querySelectorAll("[data-graph-filter]")) {
+    const active = btn.dataset.graphFilter === state.graphFilter;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
 }
 
 function syncFilterClearButton() {
@@ -608,7 +620,9 @@ async function selectRoute(
       setMobileTab("graph");
     }
 
-    renderer.setGraph(data.graph, state.orientation);
+    state.graphFilter = "all";
+    updateGraphFilterButtons();
+    renderer.setGraph(filterGraphByMode(data.graph, state.graphFilter), state.orientation);
     renderLessonList();
     const startIdx =
       Number.isInteger(initialStep) && initialStep >= 1 ? initialStep - 1 : 0;
@@ -748,6 +762,23 @@ els.routeGroupBtn.addEventListener("click", () => {
   els.routeGroupBtn.setAttribute("aria-pressed", String(state.groupRoutes));
   renderRoutesList();
 });
+if (els.graphFilterBar) {
+  els.graphFilterBar.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-graph-filter]");
+    if (!btn) return;
+    const mode = btn.dataset.graphFilter || "all";
+    if (mode === state.graphFilter) return;
+    state.graphFilter = mode;
+    updateGraphFilterButtons();
+    if (state.routeDetail?.graph) {
+      renderer.setGraph(
+        filterGraphByMode(state.routeDetail.graph, state.graphFilter),
+        state.orientation
+      );
+      renderLessonStep(state.stepIndex);
+    }
+  });
+}
 
 els.zoomInBtn.addEventListener("click", () => renderer.zoomBy(1.18));
 els.zoomOutBtn.addEventListener("click", () => renderer.zoomBy(0.84));

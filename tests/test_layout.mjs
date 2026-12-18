@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   computeConnectedNeighborhood,
   computeGraphLayout,
+  filterGraphByMode,
 } from "../atlas/static/layout.js";
 
 function boxesOverlap(a, b) {
@@ -136,4 +137,32 @@ test("computeConnectedNeighborhood identifies 1-hop nodes and edges", () => {
 
   const empty = computeConnectedNeighborhood(edges, {});
   assert.equal(empty.active, false);
+});
+
+test("filterGraphByMode focuses all, resolved, and unresolved nodes", () => {
+  const graph = {
+    nodes: [
+      { id: "r", kind: "route", depth: 0, resolved: true },
+      { id: "f1", kind: "function", depth: 1, resolved: true },
+      { id: "f2", kind: "function", depth: 1, resolved: true },
+      { id: "u1", kind: "unresolved", depth: 2, resolved: false },
+    ],
+    edges: [
+      { id: "e1", source: "r", target: "f1", resolved: true },
+      { id: "e2", source: "r", target: "f2", resolved: true },
+      { id: "e3", source: "f2", target: "u1", resolved: false },
+    ],
+  };
+
+  const all = filterGraphByMode(graph, "all");
+  assert.equal(all.nodes.length, 4);
+  assert.equal(all.edges.length, 3);
+
+  const resolvedOnly = filterGraphByMode(graph, "resolved");
+  assert.deepEqual(resolvedOnly.nodes.map((n) => n.id), ["r", "f1", "f2"]);
+  assert.deepEqual(resolvedOnly.edges.map((e) => e.id), ["e1", "e2"]);
+
+  const unresolvedOnly = filterGraphByMode(graph, "unresolved");
+  assert.deepEqual(unresolvedOnly.nodes.map((n) => n.id), ["r", "f2", "u1"]);
+  assert.deepEqual(unresolvedOnly.edges.map((e) => e.id), ["e3"]);
 });
