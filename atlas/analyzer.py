@@ -1609,6 +1609,72 @@ class RepositoryAnalyzer:
                         local_types[target_name] = sym
         return local_types
 
+    def _collect_background_task_vars(
+        self, fn: FunctionRecord, mod: ModuleIndex
+    ) -> set[str]:
+        """Identify parameters bound to FastAPI BackgroundTasks."""
+        bg_vars: set[str] = set()
+        args = fn.node.args
+        all_args = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+        for arg in all_args:
+            if arg.annotation is not None:
+                ann = arg.annotation
+                if self._is_annotated_expr(ann, mod) and isinstance(ann, ast.Subscript):
+                    if isinstance(ann.slice, ast.Tuple) and ann.slice.elts:
+                        ann = ann.slice.elts[0]
+                dotted = _dotted_name(ann)
+                if dotted and dotted.split(".")[-1] == "BackgroundTasks":
+                    bg_vars.add(arg.arg)
+                    continue
+            if arg.arg in {"background_tasks", "bg_tasks"}:
+                bg_vars.add(arg.arg)
+        return bg_vars
+
+    def _extract_background_task_expr(
+        self, call: ast.Call, bg_vars: set[str]
+    ) -> ast.expr | None:
+        if (
+            not isinstance(call.func, ast.Attribute)
+            or call.func.attr != "add_task"
+            or not isinstance(call.func.value, ast.Name)
+            or call.func.value.id not in bg_vars
+        ):
+            return None
+        if call.args:
+            return call.args[0]
+        for kw in call.keywords:
+            if kw.arg == "func":
+                return kw.value
+        return None
+
+    def _resolve_background_task_expr(
+        self,
+        mod: ModuleIndex,
+        task_expr: ast.expr,
+        local_types: dict[str, ClassRecord],
+    ) -> tuple[FunctionRecord | ClassRecord | None, str | None, str]:
+        dotted = _dotted_name(task_expr)
+        if not dotted:
+            return None, "Dynamic background task expression", _expr_label(task_expr)
+        parts = dotted.split(".")
+        if len(parts) == 2 and parts[0] in local_types:
+            cls = local_types[parts[0]]
+            found = self._lookup_class_method(cls, parts[1])
+            if found is not None:
+                owner_cls, mrec = found
+                return mrec, None, f"{owner_cls.name}.{mrec.name}"
+            return None, f"Method {parts[1]} not found on {cls.name}", dotted
+        sym, ext_reason = self._resolve_dotted_in_module(mod, dotted)
+        if sym is not None:
+            label = (
+                f"{sym.class_qualname.split('.')[-1]}.{sym.name}"
+                if isinstance(sym, FunctionRecord) and sym.class_qualname
+                else sym.name
+            )
+            return sym, None, label
+        reason = ext_reason or f"Definition not found in repository: {dotted}"
+        return None, reason, dotted
+
     def _extract_returned_callables(
         self, fn: FunctionRecord, mod: ModuleIndex
     ) -> list[tuple[FunctionRecord | ClassRecord, int]]:
@@ -1957,13 +2023,21 @@ class RepositoryAnalyzer:
 
             # 2) Direct calls in function body in source-line order.
             local_types = self._collect_local_types(fn, mod)
+            bg_vars = self._collect_background_task_vars(fn, mod)
             for stmt in _iter_body_statements(fn.node.body):
                 for call in _iter_expr_calls_in_order(stmt):
                     if _is_depends_call(call, mod) is not None:
                         continue
-                    sym, unres_reason, label, ignore = self._resolve_call_target(
-                        fn, mod, call, local_types
-                    )
+                    task_expr = self._extract_background_task_expr(call, bg_vars)
+                    if task_expr is not None:
+                        sym, unres_reason, label = self._resolve_background_task_expr(
+                            mod, task_expr, local_types
+                        )
+                        ignore = False
+                    else:
+                        sym, unres_reason, label, ignore = self._resolve_call_target(
+                            fn, mod, call, local_types
+                        )
                     if ignore:
                         continue
                     call_line = getattr(call, "lineno", fn.line)

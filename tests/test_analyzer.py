@@ -632,6 +632,54 @@ def read_article(
     assert "check_session" in labels
 
 
+def test_resolves_background_tasks_add_task_callbacks():
+    files = {
+        "tasks.py": """
+from external_mailer import send_external_mail
+
+
+def write_audit_log(order_id: int):
+    return persist_entry(order_id)
+
+
+def persist_entry(order_id: int):
+    return order_id
+
+
+def send_receipt(email: str, order_id: int):
+    write_audit_log(order_id)
+    send_external_mail(email)
+""",
+        "main.py": """
+from fastapi import BackgroundTasks, FastAPI
+from tasks import send_receipt
+from external_worker import notify_webhook
+
+app = FastAPI()
+
+
+@app.post("/orders")
+def create_order(email: str, background_tasks: BackgroundTasks):
+    background_tasks.add_task(send_receipt, email, 42)
+    background_tasks.add_task(notify_webhook, 42)
+    return {"ok": True}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("bg-id")
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    labels = {n.label: n for n in graph.nodes}
+
+    assert "background_tasks.add_task" not in labels
+    assert "send_receipt" in labels
+    assert labels["send_receipt"].resolved is True
+    assert "write_audit_log" in labels
+    assert "persist_entry" in labels
+    assert "notify_webhook" in labels
+    assert labels["notify_webhook"].resolved is False
+
+
+
 
 
 
