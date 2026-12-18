@@ -679,6 +679,55 @@ def create_order(email: str, background_tasks: BackgroundTasks):
     assert labels["notify_webhook"].resolved is False
 
 
+def test_resolves_mounted_sub_app_prefixes():
+    files = {
+        "billing.py": """
+from fastapi import APIRouter, FastAPI
+
+billing_app = FastAPI()
+invoices_router = APIRouter(prefix="/invoices")
+
+
+@invoices_router.get("/summary")
+def invoice_summary():
+    return {"total": 0}
+
+
+billing_app.include_router(invoices_router)
+""",
+        "main.py": """
+from fastapi import FastAPI
+from billing import billing_app
+
+app = FastAPI()
+admin_app = FastAPI()
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@admin_app.get("/stats")
+def stats():
+    return {"users": 10}
+
+
+app.mount("/admin", admin_app)
+app.mount("/billing", billing_app)
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("mount-id")
+    paths = [r.path for r in summary.routes]
+    assert "/health" in paths
+    assert "/admin/stats" in paths
+    assert "/billing/invoices/summary" in paths
+    assert "/stats" not in paths
+    assert "/invoices/summary" not in paths
+
+
+
 
 
 

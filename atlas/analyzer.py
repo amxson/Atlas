@@ -634,6 +634,7 @@ class RepositoryAnalyzer:
         for stmt in _iter_body_statements(mod.tree.body):
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
                 self._check_include_router_call(mod, stmt.value)
+                self._check_mount_call(mod, stmt.value)
                 self._check_add_api_route_call(mod, stmt.value)
 
     def _record_var_type(
@@ -693,6 +694,7 @@ class RepositoryAnalyzer:
                     )
             elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
                 self._check_include_router_call(mod, stmt.value, scope_var_types)
+                self._check_mount_call(mod, stmt.value, scope_var_types)
                 self._check_add_api_route_call(mod, stmt.value, local_funcs)
 
     def _is_annotated_expr(self, expr: ast.expr, mod: ModuleIndex) -> bool:
@@ -796,6 +798,45 @@ class RepositoryAnalyzer:
                 scope_var_types=dict(scope_var_types) if scope_var_types else {},
                 tags=tags,
                 dependencies=deps,
+            )
+        )
+
+    def _check_mount_call(
+        self,
+        mod: ModuleIndex,
+        call: ast.Call,
+        scope_var_types: dict[str, str] | None = None,
+    ) -> None:
+        if not isinstance(call.func, ast.Attribute) or call.func.attr != "mount":
+            return
+        if not isinstance(call.func.value, ast.Name):
+            return
+        parent_var = call.func.value.id
+        path_expr: ast.expr | None = call.args[0] if len(call.args) >= 1 else None
+        app_expr: ast.expr | None = call.args[1] if len(call.args) >= 2 else None
+        for kw in call.keywords:
+            if kw.arg == "path" and path_expr is None:
+                path_expr = kw.value
+            elif kw.arg == "app" and app_expr is None:
+                app_expr = kw.value
+        if path_expr is None or app_expr is None:
+            return
+        prefix = ""
+        val = _eval_str_expr(path_expr, mod.string_consts)
+        if val is not None:
+            prefix = val
+        mod.include_calls.append(
+            IncludeRouterCall(
+                module=mod.module,
+                parent_var=parent_var,
+                router_expr=app_expr,
+                file=mod.file,
+                line=call.lineno,
+                prefix=prefix,
+                prefix_expr=path_expr,
+                scope_var_types=dict(scope_var_types) if scope_var_types else {},
+                tags=[],
+                dependencies=[],
             )
         )
 
@@ -968,6 +1009,9 @@ class RepositoryAnalyzer:
                 )
             )
 
+    def _is_mount_target(self, target_mod: ModuleIndex, var_name: str) -> bool:
+        return var_name in target_mod.router_vars or var_name in target_mod.fastapi_vars
+
     def _resolve_router_ref(
         self, from_mod: ModuleIndex, expr: ast.expr
     ) -> tuple[str, str] | None:
@@ -977,13 +1021,13 @@ class RepositoryAnalyzer:
         parts = dotted.split(".")
         if len(parts) == 1:
             name = parts[0]
-            if name in from_mod.router_vars:
+            if self._is_mount_target(from_mod, name):
                 return (from_mod.module, name)
             imp = from_mod.imports.get(name)
             if imp and "." in imp:
                 mod_name, var_name = imp.rsplit(".", 1)
                 target_mod = self.modules_by_name.get(mod_name)
-                if target_mod and var_name in target_mod.router_vars:
+                if target_mod and self._is_mount_target(target_mod, var_name):
                     return (target_mod.module, var_name)
             return None
 
@@ -993,12 +1037,12 @@ class RepositoryAnalyzer:
             candidate_mod_name = ".".join([imp, *rest[:-1]]) if len(rest) > 1 else imp
             var_name = rest[-1]
             target_mod = self.modules_by_name.get(candidate_mod_name)
-            if target_mod and var_name in target_mod.router_vars:
+            if target_mod and self._is_mount_target(target_mod, var_name):
                 return (target_mod.module, var_name)
             # Support `import app.routers.books` -> imp == "app", parts == ["app", "routers", "books", "router"]
             full_mod_name = ".".join(parts[:-1])
             target_mod = self.modules_by_name.get(full_mod_name)
-            if target_mod and var_name in target_mod.router_vars:
+            if target_mod and self._is_mount_target(target_mod, var_name):
                 return (target_mod.module, var_name)
         return None
 
@@ -1170,6 +1214,7 @@ class RepositoryAnalyzer:
         # Build mount graph: (module, var_name) -> list[(child_key, IncludeRouterCall)]
         children: dict[tuple[str, str], list[tuple[tuple[str, str], IncludeRouterCall]]] = {}
         app_roots: list[tuple[str, str]] = []
+        mounted_apps: set[tuple[str, str]] = set()
 
         for mod in self.modules_by_file.values():
             for app_var in sorted(mod.fastapi_vars):
@@ -1178,8 +1223,15 @@ class RepositoryAnalyzer:
                 child_key = self._resolve_router_ref(mod, inc.router_expr)
                 if child_key is None:
                     continue
+                child_mod = self.modules_by_name.get(child_key[0])
+                if child_mod and child_key[1] in child_mod.fastapi_vars:
+                    mounted_apps.add(child_key)
                 parent_key = (mod.module, inc.parent_var)
                 children.setdefault(parent_key, []).append((child_key, inc))
+
+        unmounted_roots = [r for r in app_roots if r not in mounted_apps]
+        if unmounted_roots:
+            app_roots = unmounted_roots
 
         # Compute inherited mount states for each router key.
         # State: (prefix_chain, tags, dependencies)
