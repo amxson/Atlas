@@ -679,18 +679,6 @@ function renderLessonStep(
 }
 
 function renderLessonList() {
-  if (e.key === "f" && state.routeDetail) {
-    e.preventDefault();
-    renderer.fitToContainer();
-    return;
-  }
-
-  if (e.key === "v" && state.routeDetail) {
-    e.preventDefault();
-    toggleOrientation();
-    return;
-  }
-
   const steps = state.routeDetail?.lesson || [];
   els.lessonSteps.innerHTML = "";
   steps.forEach((step, idx) => {
