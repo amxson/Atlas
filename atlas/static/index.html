@@ -35,10 +35,12 @@
             type="url"
             name="url"
             placeholder="https://github.com/owner/repo"
+            list="recent-repos-list"
             autocomplete="off"
             spellcheck="false"
             required
           />
+          <datalist id="recent-repos-list"></datalist>
         </div>
         <button id="analyze-btn" type="submit" class="btn-primary">Analyze</button>
         <button
@@ -110,6 +112,10 @@
             <h3>Honest gaps</h3>
             <p>External imports, dynamic calls, and unannotated attributes are marked <strong>Unresolved</strong>.</p>
           </div>
+        </div>
+        <div id="recent-repos-wrap" class="recent-repos-wrap" hidden>
+          <span class="recent-repos-label">Recent repositories</span>
+          <div id="recent-repos-chips" class="recent-repos-chips"></div>
         </div>
       </div>
     </main>
@@ -339,6 +345,14 @@
           <div class="shortcut-row">
             <dt><kbd>←</kbd> / <kbd>→</kbd></dt>
             <dd>Step backward or forward through the walkthrough</dd>
+          </div>
+          <div class="shortcut-row">
+            <dt><kbd>f</kbd></dt>
+            <dd>Fit graph to view</dd>
+          </div>
+          <div class="shortcut-row">
+            <dt><kbd>v</kbd></dt>
+            <dd>Toggle horizontal / vertical graph layout</dd>
           </div>
           <div class="shortcut-row">
             <dt><kbd>/</kbd></dt>

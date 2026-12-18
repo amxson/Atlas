@@ -173,3 +173,27 @@ export function formatMatchBadge(symbols) {
   const suffix = symbols.length > 3 ? ` (+${symbols.length - 3})` : "";
   return `uses ${shown.join(", ")}${suffix}`;
 }
+
+/**
+ * Record a repository URL in an LRU list, deduplicated case-insensitively.
+ * @param {Array<string>} existing
+ * @param {string} url
+ * @param {number} [maxItems=5]
+ * @returns {Array<string>}
+ */
+export function recordRecentRepo(existing, url, maxItems = 5) {
+  const cleaned = String(url || "").trim().replace(/\/+$/, "");
+  if (!cleaned) {
+    return Array.isArray(existing) ? existing.slice(0, maxItems) : [];
+  }
+  const needle = cleaned.toLowerCase();
+  const prev = Array.isArray(existing) ? existing : [];
+  const next = [cleaned];
+  for (const item of prev) {
+    const norm = String(item || "").trim().replace(/\/+$/, "");
+    if (!norm || norm.toLowerCase() === needle) continue;
+    next.push(norm);
+    if (next.length >= maxItems) break;
+  }
+  return next.slice(0, maxItems);
+}

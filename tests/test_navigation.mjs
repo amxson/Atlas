@@ -8,6 +8,7 @@ import {
   formatMatchBadge,
   groupRoutesByTagOrPrefix,
   parseHashState,
+  recordRecentRepo,
 } from "../atlas/static/navigation.js";
 
 const SAMPLE_STEPS = [
@@ -132,4 +133,31 @@ test("formatMatchBadge summarizes matched symbols cleanly", () => {
     formatMatchBadge(["get_db", "a", "b", "c"]),
     "uses get_db, a, b (+1)"
   );
+});
+
+test("recordRecentRepo deduplicates, trims, moves latest first, and caps length", () => {
+  const step1 = recordRecentRepo([], "https://github.com/a/one/");
+  assert.deepEqual(step1, ["https://github.com/a/one"]);
+
+  const step2 = recordRecentRepo(
+    [
+      "https://github.com/a/one",
+      "https://github.com/a/two",
+      "https://github.com/a/three",
+      "https://github.com/a/four",
+      "https://github.com/a/five",
+    ],
+    "https://github.com/A/Two/"
+  );
+  assert.equal(step2.length, 5);
+  assert.equal(step2[0], "https://github.com/A/Two");
+  assert.equal(
+    step2.filter((u) => u.toLowerCase().endsWith("/two")).length,
+    1
+  );
+
+  const step3 = recordRecentRepo(step2, "https://github.com/a/six", 5);
+  assert.equal(step3.length, 5);
+  assert.equal(step3[0], "https://github.com/a/six");
+  assert.ok(!step3.includes("https://github.com/a/five"));
 });

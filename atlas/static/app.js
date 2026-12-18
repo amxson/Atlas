@@ -12,13 +12,18 @@ import {
   formatMatchBadge,
   groupRoutesByTagOrPrefix,
   parseHashState,
+  recordRecentRepo,
 } from "./navigation.js";
 
 const SAMPLE_REPO_URL = "https://github.com/testdrivenio/fastapi-crud-async";
+const RECENT_REPOS_KEY = "atlas:recent-repos";
 
 const els = {
   form: document.getElementById("analyze-form"),
   urlInput: document.getElementById("repo-url-input"),
+  recentReposList: document.getElementById("recent-repos-list"),
+  recentReposWrap: document.getElementById("recent-repos-wrap"),
+  recentReposChips: document.getElementById("recent-repos-chips"),
   analyzeBtn: document.getElementById("analyze-btn"),
   sampleBtn: document.getElementById("sample-btn"),
   shortcutsBtn: document.getElementById("shortcuts-btn"),
@@ -113,7 +118,19 @@ const state = {
 const renderer = new GraphRenderer(els.graphWrap, {
   onSelectNode: (node) => {
     showNodeEvidence(node);
-    const steps = state.routeDetail?.lesson || [];
+    if (e.key === "f" && state.routeDetail) {
+    e.preventDefault();
+    renderer.fitToContainer();
+    return;
+  }
+
+  if (e.key === "v" && state.routeDetail) {
+    e.preventDefault();
+    toggleOrientation();
+    return;
+  }
+
+  const steps = state.routeDetail?.lesson || [];
     const idx = findStepIndexForSelection(steps, { nodeId: node.id });
     if (idx >= 0) {
       renderLessonStep(idx, { syncGraph: false, scrollIntoView: true });
@@ -121,7 +138,19 @@ const renderer = new GraphRenderer(els.graphWrap, {
   },
   onSelectEdge: (edge) => {
     showEdgeEvidence(edge);
-    const steps = state.routeDetail?.lesson || [];
+    if (e.key === "f" && state.routeDetail) {
+    e.preventDefault();
+    renderer.fitToContainer();
+    return;
+  }
+
+  if (e.key === "v" && state.routeDetail) {
+    e.preventDefault();
+    toggleOrientation();
+    return;
+  }
+
+  const steps = state.routeDetail?.lesson || [];
     const idx = findStepIndexForSelection(steps, {
       edgeId: edge.id,
       nodeId: edge.target,
@@ -166,6 +195,63 @@ function setMobileTab(tab) {
 function updateOrientButton() {
   els.orientBtn.textContent =
     state.orientation === "horizontal" ? "Vertical" : "Horizontal";
+}
+
+function toggleOrientation() {
+  state.userPinnedOrientation = true;
+  state.orientation =
+    state.orientation === "horizontal" ? "vertical" : "horizontal";
+  updateOrientButton();
+  if (state.routeDetail) {
+    renderer.setOrientation(state.orientation);
+  }
+}
+
+function loadRecentRepos() {
+  try {
+    const raw = window.localStorage?.getItem(RECENT_REPOS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentRepo(url) {
+  const updated = recordRecentRepo(loadRecentRepos(), url, 5);
+  try {
+    window.localStorage?.setItem(RECENT_REPOS_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+  renderRecentRepos(updated);
+}
+
+function renderRecentRepos(items = loadRecentRepos()) {
+  if (els.recentReposList) {
+    els.recentReposList.innerHTML = "";
+    for (const url of items) {
+      const opt = document.createElement("option");
+      opt.value = url;
+      els.recentReposList.appendChild(opt);
+    }
+  }
+  if (els.recentReposWrap && els.recentReposChips) {
+    els.recentReposChips.innerHTML = "";
+    for (const url of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "recent-repo-chip";
+      btn.textContent = url.replace(/^https:\/\/github\.com\//i, "");
+      btn.title = url;
+      btn.addEventListener("click", () => {
+        els.urlInput.value = url;
+        handleAnalyze(url);
+      });
+      els.recentReposChips.appendChild(btn);
+    }
+    els.recentReposWrap.hidden = items.length === 0;
+  }
 }
 
 function updateGraphFilterButtons() {
@@ -554,6 +640,18 @@ function renderLessonStep(
   index,
   { syncGraph = true, scrollIntoView = false } = {}
 ) {
+  if (e.key === "f" && state.routeDetail) {
+    e.preventDefault();
+    renderer.fitToContainer();
+    return;
+  }
+
+  if (e.key === "v" && state.routeDetail) {
+    e.preventDefault();
+    toggleOrientation();
+    return;
+  }
+
   const steps = state.routeDetail?.lesson || [];
   els.tabLessonCount.textContent = String(steps.length);
   if (steps.length === 0) {
@@ -617,6 +715,18 @@ function renderLessonStep(
 }
 
 function renderLessonList() {
+  if (e.key === "f" && state.routeDetail) {
+    e.preventDefault();
+    renderer.fitToContainer();
+    return;
+  }
+
+  if (e.key === "v" && state.routeDetail) {
+    e.preventDefault();
+    toggleOrientation();
+    return;
+  }
+
   const steps = state.routeDetail?.lesson || [];
   els.lessonSteps.innerHTML = "";
   steps.forEach((step, idx) => {
@@ -845,6 +955,9 @@ async function handleAnalyze(
       showError(data.detail || "Unable to analyze repository.");
       return;
     }
+    if (data?.repo?.source_type === "github" && url) {
+      saveRecentRepo(url);
+    }
     await applyAnalysisSummary(data, {
       repoUrl: url,
       initialRouteId,
@@ -920,13 +1033,7 @@ if (els.graphFilterBar) {
 els.zoomInBtn.addEventListener("click", () => renderer.zoomBy(1.18));
 els.zoomOutBtn.addEventListener("click", () => renderer.zoomBy(0.84));
 els.zoomFitBtn.addEventListener("click", () => renderer.fitToContainer());
-els.orientBtn.addEventListener("click", () => {
-  state.userPinnedOrientation = true;
-  state.orientation =
-    state.orientation === "horizontal" ? "vertical" : "horizontal";
-  updateOrientButton();
-  renderer.setOrientation(state.orientation);
-});
+els.orientBtn.addEventListener("click", toggleOrientation);
 function routeExportSlug(route) {
   return `${route.method}_${route.path}`
     .replace(/[^A-Za-z0-9]+/g, "_")
@@ -1071,6 +1178,18 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
+  if (e.key === "f" && state.routeDetail) {
+    e.preventDefault();
+    renderer.fitToContainer();
+    return;
+  }
+
+  if (e.key === "v" && state.routeDetail) {
+    e.preventDefault();
+    toggleOrientation();
+    return;
+  }
+
   const steps = state.routeDetail?.lesson || [];
   if (steps.length === 0) return;
 
@@ -1093,6 +1212,7 @@ for (const btn of els.mobileTabs.querySelectorAll(".tab-btn")) {
 
 updateOrientButton();
 setMobileTab("routes");
+renderRecentRepos();
 
 const initialHash = parseHashState(window.location.hash);
 if (initialHash.repo) {
