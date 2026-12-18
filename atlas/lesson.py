@@ -27,8 +27,9 @@ def build_lesson(route: RouteSummary, graph: RouteGraph) -> list[LessonStep]:
         if route.prefix_chain
         else ""
     )
+    handler_desc = "async handler" if route.is_async else "handler"
     entry_summary = (
-        f"Request enters {route.method} {route.path}, handled by `{route.handler_name}` "
+        f"Request enters {route.method} {route.path}, handled by {handler_desc} `{route.handler_name}` "
         f"at {route.file}:{route.line}.{prefix_text}"
     )
     if route.summary:
@@ -101,10 +102,17 @@ def build_lesson(route: RouteSummary, graph: RouteGraph) -> list[LessonStep]:
             if edge.kind == "depends":
                 step_kind = "dependency"
                 title = f"Resolve dependency {target.label}"
-                summary = (
-                    f"FastAPI resolves `Depends({target.label})` for `{caller_label}` "
-                    f"at {edge.file}:{edge.line}, defined at {target.file}:{target.line}."
-                )
+                if target.is_generator:
+                    summary = (
+                        f"FastAPI resolves yield dependency `Depends({target.label})` for `{caller_label}` "
+                        f"at {edge.file}:{edge.line}, defined at {target.file}:{target.line} "
+                        f"(runs cleanup after response)."
+                    )
+                else:
+                    summary = (
+                        f"FastAPI resolves `Depends({target.label})` for `{caller_label}` "
+                        f"at {edge.file}:{edge.line}, defined at {target.file}:{target.line}."
+                    )
             else:
                 step_kind = "call"
                 title = f"Call {target.label}"

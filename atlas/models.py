@@ -57,6 +57,7 @@ class RouteSummary(BaseModel):
     summary: str | None = None
     response_model: str | None = None
     status_code: str | None = None
+    is_async: bool = False
     github_url: str | None = None
     prefix_chain: list[str] = Field(default_factory=list)
 
@@ -73,6 +74,8 @@ class GraphNode(BaseModel):
     file: str | None = None
     line: int | None = None
     end_line: int | None = None
+    is_async: bool = False
+    is_generator: bool = False
     reason: str | None = None
     github_url: str | None = None
     snippet: SourceSnippet | None = None

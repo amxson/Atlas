@@ -772,6 +772,47 @@ def ping():
         assert "check_hmac" in labels
 
 
+def test_tags_async_handlers_and_yield_dependencies():
+    files = {
+        "main.py": """
+from fastapi import Depends, FastAPI
+
+app = FastAPI()
+
+
+async def get_session():
+    yield open_conn()
+
+
+def open_conn():
+    return object()
+
+
+def build_greeting(name: str):
+    return f"hi {name}"
+
+
+@app.get("/greet")
+async def greet(name: str, session=Depends(get_session)):
+    return {"msg": build_greeting(name)}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("async-yield-id")
+    route = summary.routes[0]
+    assert route.is_async is True
+
+    graph = analyzer.build_route_graph(route.id)
+    by_label = {n.label: n for n in graph.nodes}
+    assert by_label["GET /greet"].is_async is True
+    assert by_label["GET /greet"].is_generator is False
+    assert by_label["get_session"].is_async is True
+    assert by_label["get_session"].is_generator is True
+    assert by_label["build_greeting"].is_async is False
+    assert by_label["build_greeting"].is_generator is False
+
+
+
 
 
 

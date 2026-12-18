@@ -426,6 +426,22 @@ def _iter_expr_calls_in_order(node: ast.AST) -> list[ast.Call]:
     return calls
 
 
+def _has_yield(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Return True if `node` yields directly rather than inside a nested callable."""
+    stack: list[ast.AST] = list(node.body)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.Yield, ast.YieldFrom)):
+            return True
+        if isinstance(
+            cur,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda),
+        ):
+            continue
+        stack.extend(ast.iter_child_nodes(cur))
+    return False
+
+
 class RepositoryAnalyzer:
     """Indexes Python files with `ast` and builds FastAPI route graphs."""
 
@@ -1371,6 +1387,7 @@ class RepositoryAnalyzer:
                             summary=doc_first,
                             response_model=hit.response_model,
                             status_code=hit.status_code,
+                            is_async=isinstance(hit.handler.node, ast.AsyncFunctionDef),
                             github_url=self.github_line_url(
                                 hit.file, hit.decorator_line
                             ),
@@ -1889,6 +1906,8 @@ class RepositoryAnalyzer:
             file=handler.file,
             line=handler.line,
             end_line=handler.end_line,
+            is_async=isinstance(handler.node, ast.AsyncFunctionDef),
+            is_generator=_has_yield(handler.node),
             github_url=self.github_line_url(handler.file, handler.line),
             snippet=self.make_snippet(handler.file, handler.line),
         )
@@ -1940,6 +1959,14 @@ class RepositoryAnalyzer:
                 label = sym.name
                 node_kind = "class" if kind != "dependency" else "dependency"
                 walk_fn = sym.methods.get("__init__")
+                node_is_async = (
+                    isinstance(walk_fn.node, ast.AsyncFunctionDef)
+                    if walk_fn is not None
+                    else False
+                )
+                node_is_generator = (
+                    _has_yield(walk_fn.node) if walk_fn is not None else False
+                )
             else:
                 nid = f"fn:{sym.qualname}"
                 label = (
@@ -1949,6 +1976,8 @@ class RepositoryAnalyzer:
                 )
                 node_kind = kind
                 walk_fn = sym
+                node_is_async = isinstance(sym.node, ast.AsyncFunctionDef)
+                node_is_generator = _has_yield(sym.node)
 
             if nid in nodes:
                 return nid, walk_fn, True
@@ -1964,6 +1993,8 @@ class RepositoryAnalyzer:
                 file=sym.file,
                 line=sym.line,
                 end_line=sym.end_line,
+                is_async=node_is_async,
+                is_generator=node_is_generator,
                 github_url=self.github_line_url(sym.file, sym.line),
                 snippet=self.make_snippet(sym.file, sym.line),
             )

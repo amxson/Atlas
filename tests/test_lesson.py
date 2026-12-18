@@ -47,3 +47,39 @@ def test_lesson_steps_preserve_order_and_mark_unresolved():
     assert any("HTTPException" in s.title for s in unresolved_steps)
     assert all(s.unresolved_reason for s in unresolved_steps)
     assert all(s.call_snippet is not None for s in steps[1:])
+
+
+def test_lesson_mentions_yield_dependency_lifecycle():
+    files = {
+        "main.py": """
+from fastapi import Depends, FastAPI
+
+app = FastAPI()
+
+
+def get_db():
+    yield "session"
+
+
+@app.get("/items")
+async def list_items(db=Depends(get_db)):
+    return []
+""",
+    }
+    meta = RepoMetadata(
+        owner="example",
+        repo="yield-demo",
+        ref="main",
+        html_url="https://github.com/example/yield-demo",
+        source_type="github",
+    )
+    analyzer = RepositoryAnalyzer(files, meta)
+    summary = analyzer.build_summary("yield-lesson")
+    route = summary.routes[0]
+    graph = analyzer.build_route_graph(route.id)
+    steps = build_lesson(route, graph)
+
+    assert "async handler" in steps[0].summary
+    dep_step = next(s for s in steps if s.kind == "dependency")
+    assert "yield dependency" in dep_step.summary
+
