@@ -245,7 +245,13 @@ function setEvidenceActions(file, line, githubUrl) {
 
 function showNodeEvidence(node) {
   renderer.setSelection({ nodeId: node.id, edgeId: null });
-  els.evidenceKind.textContent = node.resolved ? node.kind.toUpperCase() : "UNRESOLVED";
+  const baseKind = node.resolved ? node.kind.toUpperCase() : "UNRESOLVED";
+  const kindSuffix = node.is_generator
+    ? " · YIELD"
+    : node.is_async
+      ? " · ASYNC"
+      : "";
+  els.evidenceKind.textContent = `${baseKind}${kindSuffix}`;
   els.evidenceTitle.textContent = node.label;
   els.evidenceMeta.textContent = node.file
     ? `${node.file}:${node.line || 1} (${node.qualname})`
@@ -562,6 +568,9 @@ function renderRouteMetaStrip(route, graph) {
   }
   if (route.response_model) {
     addChip("model", route.response_model);
+  }
+  if (route.is_async) {
+    addChip("", "async", "is-async");
   }
 
   const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];

@@ -723,6 +723,12 @@ button:disabled {
   color: var(--amber);
 }
 
+.meta-chip.is-async {
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+  color: #5b21b6;
+}
+
 .legend-strip {
   display: flex;
   flex-wrap: wrap;

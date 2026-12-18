@@ -296,7 +296,7 @@ export class GraphRenderer {
         })
       );
 
-      const badgeLabel =
+      const baseBadgeLabel =
         node.kind === "route"
           ? "ROUTE"
           : node.kind === "dependency"
@@ -306,6 +306,11 @@ export class GraphRenderer {
               : node.kind === "class"
                 ? "CLASS"
                 : "CALL";
+      const badgeLabel = node.is_generator
+        ? `${baseBadgeLabel} · YIELD`
+        : node.is_async
+          ? `${baseBadgeLabel} · ASYNC`
+          : baseBadgeLabel;
 
       group.appendChild(
         createSvgEl(
