@@ -79,6 +79,9 @@ const els = {
   lessonStepSummary: document.getElementById("lesson-step-summary"),
   lessonUnresolvedBox: document.getElementById("lesson-unresolved-box"),
   lessonSnippetWrap: document.getElementById("lesson-snippet-wrap"),
+  lessonSnippetTabs: document.getElementById("lesson-snippet-tabs"),
+  snippetTabCall: document.getElementById("snippet-tab-call"),
+  snippetTabTarget: document.getElementById("snippet-tab-target"),
   lessonSnippetLoc: document.getElementById("lesson-snippet-loc"),
   lessonGithubLink: document.getElementById("lesson-github-link"),
   lessonSnippetCode: document.getElementById("lesson-snippet-code"),
@@ -101,6 +104,7 @@ const state = {
   deepSearchTimer: null,
   methodFilter: "ALL",
   graphFilter: "all",
+  snippetTab: "call",
   currentLocation: "",
   currentGithubUrl: "",
   mobileTab: "routes",
@@ -508,6 +512,44 @@ function renderRoutesList() {
   }
 }
 
+function renderActiveLessonSnippet(step) {
+  if (!step) {
+    els.lessonSnippetWrap.hidden = true;
+    return;
+  }
+  const hasBoth = Boolean(step.call_snippet && step.target_snippet);
+  if (els.lessonSnippetTabs) {
+    els.lessonSnippetTabs.hidden = !hasBoth;
+  }
+  if (els.snippetTabCall && els.snippetTabTarget) {
+    const callActive = state.snippetTab !== "target" || !step.target_snippet;
+    els.snippetTabCall.classList.toggle("is-active", callActive);
+    els.snippetTabCall.setAttribute("aria-selected", String(callActive));
+    els.snippetTabTarget.classList.toggle("is-active", !callActive);
+    els.snippetTabTarget.setAttribute("aria-selected", String(!callActive));
+  }
+
+  const snippet =
+    state.snippetTab === "target" && step.target_snippet
+      ? step.target_snippet
+      : step.call_snippet || step.target_snippet;
+  if (!snippet) {
+    els.lessonSnippetWrap.hidden = true;
+    return;
+  }
+
+  els.lessonSnippetWrap.hidden = false;
+  els.lessonSnippetLoc.textContent = `${snippet.file}:${snippet.highlight_line}`;
+  renderCodeSnippet(els.lessonSnippetCode, snippet);
+  const linkUrl = snippet.github_url || step.github_url;
+  if (linkUrl) {
+    els.lessonGithubLink.href = linkUrl;
+    els.lessonGithubLink.hidden = false;
+  } else {
+    els.lessonGithubLink.hidden = true;
+  }
+}
+
 function renderLessonStep(
   index,
   { syncGraph = true, scrollIntoView = false } = {}
@@ -540,20 +582,8 @@ function renderLessonStep(
     els.lessonUnresolvedBox.hidden = true;
   }
 
-  const snippet = step.call_snippet || step.target_snippet;
-  if (snippet) {
-    els.lessonSnippetWrap.hidden = false;
-    els.lessonSnippetLoc.textContent = `${snippet.file}:${snippet.highlight_line}`;
-    renderCodeSnippet(els.lessonSnippetCode, snippet);
-    if (step.github_url || snippet.github_url) {
-      els.lessonGithubLink.href = step.github_url || snippet.github_url;
-      els.lessonGithubLink.hidden = false;
-    } else {
-      els.lessonGithubLink.hidden = true;
-    }
-  } else {
-    els.lessonSnippetWrap.hidden = true;
-  }
+  state.snippetTab = "call";
+  renderActiveLessonSnippet(step);
 
   let activeBtn = null;
   for (const btn of els.lessonSteps.querySelectorAll(".lesson-step-btn")) {
@@ -965,6 +995,20 @@ window.addEventListener("resize", () => {
 
 els.lessonPrev.addEventListener("click", () => renderLessonStep(state.stepIndex - 1));
 els.lessonNext.addEventListener("click", () => renderLessonStep(state.stepIndex + 1));
+if (els.snippetTabCall) {
+  els.snippetTabCall.addEventListener("click", () => {
+    state.snippetTab = "call";
+    const step = state.routeDetail?.lesson?.[state.stepIndex];
+    renderActiveLessonSnippet(step);
+  });
+}
+if (els.snippetTabTarget) {
+  els.snippetTabTarget.addEventListener("click", () => {
+    state.snippetTab = "target";
+    const step = state.routeDetail?.lesson?.[state.stepIndex];
+    renderActiveLessonSnippet(step);
+  });
+}
 
 function setShortcutsOpen(open) {
   els.shortcutsModal.hidden = !open;

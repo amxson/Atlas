@@ -280,6 +280,32 @@
           <p id="lesson-step-summary"></p>
           <div id="lesson-unresolved-box" class="unresolved-callout" hidden></div>
           <div id="lesson-snippet-wrap" class="lesson-snippet-wrap" hidden>
+            <div
+              id="lesson-snippet-tabs"
+              class="snippet-tabs"
+              role="tablist"
+              aria-label="Snippet source view"
+              hidden
+            >
+              <button
+                id="snippet-tab-call"
+                type="button"
+                role="tab"
+                class="snippet-tab-btn is-active"
+                aria-selected="true"
+              >
+                Call site
+              </button>
+              <button
+                id="snippet-tab-target"
+                type="button"
+                role="tab"
+                class="snippet-tab-btn"
+                aria-selected="false"
+              >
+                Definition
+              </button>
+            </div>
             <div class="lesson-snippet-head">
               <span id="lesson-snippet-loc" class="muted mono-meta"></span>
               <a

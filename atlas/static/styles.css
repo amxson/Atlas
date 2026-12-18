@@ -1089,6 +1089,35 @@ button:disabled {
   margin-top: 10px;
 }
 
+.snippet-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.snippet-tab-btn {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.snippet-tab-btn:hover {
+  background: var(--surface-tint);
+  color: var(--text);
+}
+
+.snippet-tab-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
 .lesson-snippet-head {
   display: flex;
   flex-wrap: wrap;
