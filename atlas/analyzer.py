@@ -1037,6 +1037,26 @@ class RepositoryAnalyzer:
                     return val
         return None
 
+    def _lookup_class_method(
+        self, cls: ClassRecord, method_name: str, seen: set[str] | None = None
+    ) -> tuple[ClassRecord, FunctionRecord] | None:
+        seen = seen or set()
+        if cls.qualname in seen or len(seen) > 6:
+            return None
+        seen.add(cls.qualname)
+        if method_name in cls.methods:
+            return cls, cls.methods[method_name]
+        cls_mod = self.modules_by_name.get(cls.module)
+        if not cls_mod:
+            return None
+        for base_name in cls.base_names:
+            base_cls = self._resolve_class_by_ref(cls_mod, base_name)
+            if base_cls is not None:
+                found = self._lookup_class_method(base_cls, method_name, seen)
+                if found is not None:
+                    return found
+        return None
+
     def _resolve_prefix_expr(
         self,
         mod: ModuleIndex,
@@ -1365,8 +1385,9 @@ class RepositoryAnalyzer:
             resolved_base = self._follow_reexport(base)
             if resolved_base in self.classes_by_qualname and len(tail) == 1:
                 cls = self.classes_by_qualname[resolved_base]
-                if tail[0] in cls.methods:
-                    return cls.methods[tail[0]], None
+                found = self._lookup_class_method(cls, tail[0])
+                if found is not None:
+                    return found[1], None
             # Check if base is an external package.
             if resolved_base.split(".")[0] not in self.modules_by_name and not any(
                 m.startswith(resolved_base.split(".")[0] + ".")
@@ -1383,8 +1404,9 @@ class RepositoryAnalyzer:
             return self.classes_by_qualname[full_candidate], None
         if head in mod.classes and len(tail) == 1:
             cls = mod.classes[head]
-            if tail[0] in cls.methods:
-                return cls.methods[tail[0]], None
+            found = self._lookup_class_method(cls, tail[0])
+            if found is not None:
+                return found[1], None
         return None, None
 
     def _resolve_annotated_alias(
@@ -1672,17 +1694,20 @@ class RepositoryAnalyzer:
         # `self.method(...)` or `cls.method(...)`
         if head in ("self", "cls") and caller.class_qualname and len(parts) == 2:
             cls = self.classes_by_qualname.get(caller.class_qualname)
-            if cls and parts[1] in cls.methods:
-                mrec = cls.methods[parts[1]]
-                return mrec, None, f"{cls.name}.{mrec.name}", False
+            if cls:
+                found = self._lookup_class_method(cls, parts[1])
+                if found is not None:
+                    owner_cls, mrec = found
+                    return mrec, None, f"{owner_cls.name}.{mrec.name}", False
             return None, f"Unresolved method on {head}: {dotted}", dotted, False
 
         # Local variable bound to a known repo class: `service.add_book(...)`
         if head in local_types and len(parts) == 2:
             cls = local_types[head]
-            if parts[1] in cls.methods:
-                mrec = cls.methods[parts[1]]
-                return mrec, None, f"{cls.name}.{mrec.name}", False
+            found = self._lookup_class_method(cls, parts[1])
+            if found is not None:
+                owner_cls, mrec = found
+                return mrec, None, f"{owner_cls.name}.{mrec.name}", False
             return None, f"Method {parts[1]} not found on {cls.name}", dotted, False
 
         # Direct module / imported symbol call.
@@ -1863,8 +1888,10 @@ class RepositoryAnalyzer:
                         sym, ext_reason = self._resolve_dotted_in_module(
                             dep_mod, call_dotted
                         )
-                        if isinstance(sym, ClassRecord) and "__call__" in sym.methods:
-                            sym = sym.methods["__call__"]
+                        if isinstance(sym, ClassRecord):
+                            found = self._lookup_class_method(sym, "__call__")
+                            if found is not None:
+                                sym = found[1]
                     else:
                         sym, ext_reason = None, "Dynamic dependency expression"
                 else:

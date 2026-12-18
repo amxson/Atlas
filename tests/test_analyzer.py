@@ -575,6 +575,64 @@ def get_books(
     assert "lookup_book" in labels
 
 
+def test_resolves_inherited_methods_on_self_and_typed_repo():
+    files = {
+        "base.py": """
+class BaseRepository:
+    def get_by_id(self, item_id: int):
+        return fetch_row(item_id)
+
+
+class BaseGuard:
+    def __call__(self):
+        return check_session()
+""",
+        "main.py": """
+from fastapi import Depends, FastAPI
+from base import BaseGuard, BaseRepository
+
+app = FastAPI()
+
+
+class ArticleRepository(BaseRepository):
+    def load_article(self, article_id: int):
+        return self.get_by_id(article_id)
+
+
+class ArticleGuard(BaseGuard):
+    pass
+
+
+def check_session():
+    return True
+
+
+def fetch_row(item_id: int):
+    return {"id": item_id}
+
+
+@app.get("/articles/{article_id}")
+def read_article(
+    article_id: int,
+    repo: ArticleRepository = Depends(ArticleRepository),
+    guard=Depends(ArticleGuard()),
+):
+    direct = repo.get_by_id(article_id)
+    return direct, repo.load_article(article_id)
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("inherited-id")
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    labels = {n.label for n in graph.nodes}
+    assert "BaseRepository.get_by_id" in labels
+    assert "ArticleRepository.load_article" in labels
+    assert "fetch_row" in labels
+    assert "BaseGuard.__call__" in labels
+    assert "check_session" in labels
+
+
+
 
 
 
