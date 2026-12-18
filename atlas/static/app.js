@@ -574,6 +574,71 @@ async function selectRoute(
   }
 }
 
+async function applyAnalysisSummary(
+  data,
+  { repoUrl = "", initialRouteId = null, initialStep = null } = {}
+) {
+  state.analysis = data;
+  state.repoUrl = repoUrl;
+  state.selectedRouteId = null;
+  state.routeDetail = null;
+  els.routeFilter.value = "";
+
+  els.emptyState.hidden = true;
+  els.repoBar.hidden = false;
+  els.mobileTabs.hidden = false;
+  els.workspace.hidden = false;
+
+  if (data.repo.html_url) {
+    els.repoLink.href = data.repo.html_url;
+  } else {
+    els.repoLink.removeAttribute("href");
+  }
+  els.repoLink.textContent = `${data.repo.owner}/${data.repo.repo}`;
+  els.repoRef.textContent = `@ ${data.repo.ref}`;
+  els.repoStats.textContent = `${data.stats.files_parsed} Python files parsed · ${data.stats.routes_found} routes found`;
+
+  if (data.warnings && data.warnings.length > 0) {
+    els.warningsBox.hidden = false;
+    els.warningsSummary.textContent = `${data.warnings.length} notice(s)`;
+    els.warningsList.innerHTML = "";
+    for (const w of data.warnings) {
+      const li = document.createElement("li");
+      li.textContent = w;
+      els.warningsList.appendChild(li);
+    }
+  } else {
+    els.warningsBox.hidden = true;
+  }
+
+  renderRoutesList();
+  if (data.routes.length > 0) {
+    const targetRoute =
+      initialRouteId && data.routes.some((r) => r.id === initialRouteId)
+        ? initialRouteId
+        : data.routes[0].id;
+    await selectRoute(targetRoute, {
+      initialStep: targetRoute === initialRouteId ? initialStep : null,
+    });
+  } else {
+    syncUrlHash();
+  }
+  if (window.innerWidth <= 860) {
+    setMobileTab("routes");
+  }
+}
+
+async function loadLocalAnalysis() {
+  try {
+    const res = await fetch("/api/local");
+    if (!res.ok) return;
+    const data = await res.json();
+    await applyAnalysisSummary(data);
+  } catch {
+    // Ignore when local mode is not active.
+  }
+}
+
 async function handleAnalyze(
   url,
   { initialRouteId = null, initialStep = null } = {}
@@ -591,51 +656,11 @@ async function handleAnalyze(
       showError(data.detail || "Unable to analyze repository.");
       return;
     }
-
-    state.analysis = data;
-    state.repoUrl = url;
-    state.selectedRouteId = null;
-    state.routeDetail = null;
-    els.routeFilter.value = "";
-
-    els.emptyState.hidden = true;
-    els.repoBar.hidden = false;
-    els.mobileTabs.hidden = false;
-    els.workspace.hidden = false;
-
-    els.repoLink.href = data.repo.html_url;
-    els.repoLink.textContent = `${data.repo.owner}/${data.repo.repo}`;
-    els.repoRef.textContent = `@ ${data.repo.ref}`;
-    els.repoStats.textContent = `${data.stats.files_parsed} Python files parsed · ${data.stats.routes_found} routes found`;
-
-    if (data.warnings && data.warnings.length > 0) {
-      els.warningsBox.hidden = false;
-      els.warningsSummary.textContent = `${data.warnings.length} notice(s)`;
-      els.warningsList.innerHTML = "";
-      for (const w of data.warnings) {
-        const li = document.createElement("li");
-        li.textContent = w;
-        els.warningsList.appendChild(li);
-      }
-    } else {
-      els.warningsBox.hidden = true;
-    }
-
-    renderRoutesList();
-    if (data.routes.length > 0) {
-      const targetRoute =
-        initialRouteId && data.routes.some((r) => r.id === initialRouteId)
-          ? initialRouteId
-          : data.routes[0].id;
-      await selectRoute(targetRoute, {
-        initialStep: targetRoute === initialRouteId ? initialStep : null,
-      });
-    } else {
-      syncUrlHash();
-    }
-    if (window.innerWidth <= 860) {
-      setMobileTab("routes");
-    }
+    await applyAnalysisSummary(data, {
+      repoUrl: url,
+      initialRouteId,
+      initialStep,
+    });
   } catch (err) {
     showError(`Network error contacting Atlas server: ${err.message}`);
   } finally {
@@ -819,4 +844,6 @@ if (initialHash.repo) {
     initialRouteId: initialHash.route,
     initialStep: initialHash.step,
   });
+} else {
+  loadLocalAnalysis();
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -9,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from atlas.github import AtlasError
+from atlas.github import AtlasError, RepoNotFoundError
 from atlas.models import AnalysisSummary, RouteDetail
 from atlas.service import AnalysisService
 
@@ -22,10 +23,23 @@ class AnalyzeRequest(BaseModel):
     url: str = Field(..., min_length=1, max_length=500)
 
 
-def create_app(service: AnalysisService | None = None) -> FastAPI:
+def create_app(
+    service: AnalysisService | None = None,
+    local_dir: Path | None = None,
+) -> FastAPI:
     """Build and configure the Atlas FastAPI application."""
     svc = service or AnalysisService()
     app = FastAPI(title="Atlas", version="0.1.0")
+
+    target_dir = local_dir
+    if target_dir is None:
+        env_dir = os.environ.get("ATLAS_LOCAL_DIR")
+        if env_dir:
+            target_dir = Path(env_dir)
+
+    local_summary: AnalysisSummary | None = (
+        svc.analyze_local_directory(target_dir) if target_dir is not None else None
+    )
 
     @app.exception_handler(AtlasError)
     async def handle_atlas_error(_request: Request, exc: AtlasError) -> JSONResponse:
@@ -37,6 +51,12 @@ def create_app(service: AnalysisService | None = None) -> FastAPI:
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/local", response_model=AnalysisSummary)
+    async def local_analysis() -> AnalysisSummary:
+        if local_summary is None:
+            raise RepoNotFoundError("No local directory was loaded at startup.")
+        return local_summary
 
     @app.post("/api/analyze", response_model=AnalysisSummary)
     async def analyze(payload: AnalyzeRequest) -> AnalysisSummary:

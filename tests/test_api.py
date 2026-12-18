@@ -110,3 +110,30 @@ def test_api_error_responses():
 
     unknown_analysis = client.get("/api/analyses/nope/routes/nope")
     assert unknown_analysis.status_code == 404
+
+
+def test_local_directory_endpoint_and_cli_parser():
+    from atlas.__main__ import build_parser
+
+    default_client = TestClient(create_app(AnalysisService()))
+    assert default_client.get("/api/local").status_code == 404
+
+    local_app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    local_client = TestClient(local_app)
+    local_res = local_client.get("/api/local")
+    assert local_res.status_code == 200
+    payload = local_res.json()
+    assert payload["repo"]["source_type"] == "local"
+    assert payload["stats"]["routes_found"] == 7
+
+    first_route = payload["routes"][0]
+    detail_res = local_client.get(
+        f"/api/analyses/{payload['analysis_id']}/routes/{first_route['id']}"
+    )
+    assert detail_res.status_code == 200
+    assert detail_res.json()["graph"]["nodes"]
+
+    args = build_parser().parse_args(["--dir", str(FIXTURE_DIR), "--port", "9001"])
+    assert args.dir == FIXTURE_DIR
+    assert args.port == 9001
+

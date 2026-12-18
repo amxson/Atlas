@@ -10,10 +10,13 @@ import uuid
 
 from atlas.analyzer import RepositoryAnalyzer
 from atlas.github import (
+    MAX_PYTHON_FILES,
+    MAX_SINGLE_FILE_BYTES,
     GitHubTarget,
     NoRoutesFoundError,
     RepoNotFoundError,
     RepoSnapshot,
+    _is_excluded_path,
     fetch_public_repo,
     parse_github_url,
 )
@@ -81,23 +84,37 @@ class AnalysisService:
         return self.analyze_snapshot(snapshot)
 
     def analyze_local_directory(
-        self, root: Path, owner: str = "local", repo: str | None = None, ref: str = "main"
+        self, root: Path, owner: str = "local", repo: str | None = None, ref: str = "local"
     ) -> AnalysisSummary:
         files: dict[str, str] = {}
+        warnings: list[str] = []
+        truncated = False
         for path in sorted(root.rglob("*.py")):
             rel = path.relative_to(root).as_posix()
+            if _is_excluded_path(rel):
+                continue
+            if path.stat().st_size > MAX_SINGLE_FILE_BYTES:
+                warnings.append(f"Skipped {rel}: file exceeds size limit.")
+                continue
+            if len(files) >= MAX_PYTHON_FILES:
+                truncated = True
+                warnings.append(f"Stopped after {MAX_PYTHON_FILES} Python files.")
+                break
             files[rel] = path.read_text(encoding="utf-8", errors="replace")
 
         meta = RepoMetadata(
             owner=owner,
             repo=repo or root.name,
             ref=ref,
-            html_url=f"https://github.com/{owner}/{repo or root.name}",
+            html_url="",
             source_type="local",
         )
         analyzer = RepositoryAnalyzer(files, meta)
+        analyzer.warnings = [*warnings, *analyzer.warnings]
         analysis_id = uuid.uuid4().hex[:12]
-        summary = analyzer.build_summary(analysis_id=analysis_id)
+        summary = analyzer.build_summary(
+            analysis_id=analysis_id, truncated_files=truncated
+        )
         if not summary.routes:
             raise NoRoutesFoundError("No FastAPI routes were detected in directory.")
         self._store(CachedAnalysis(summary=summary, analyzer=analyzer))
