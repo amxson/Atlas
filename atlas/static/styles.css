@@ -630,6 +630,14 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.route-match-hint {
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  color: var(--teal);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .method-badge {
   display: inline-block;
   padding: 2px 6px;

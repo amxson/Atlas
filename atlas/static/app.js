@@ -9,6 +9,7 @@ import {
   buildHashState,
   filterRoutes,
   findStepIndexForSelection,
+  formatMatchBadge,
   groupRoutesByTagOrPrefix,
   parseHashState,
 } from "./navigation.js";
@@ -42,6 +43,7 @@ const els = {
   graphPanel: document.getElementById("graph-panel"),
   lessonPanel: document.getElementById("lesson-panel"),
   routesCount: document.getElementById("routes-count"),
+  routeDeepBtn: document.getElementById("route-deep-btn"),
   routeGroupBtn: document.getElementById("route-group-btn"),
   routeFilter: document.getElementById("route-filter"),
   routeFilterClear: document.getElementById("route-filter-clear"),
@@ -92,6 +94,11 @@ const state = {
   orientation: window.innerWidth <= 860 ? "vertical" : "horizontal",
   userPinnedOrientation: false,
   groupRoutes: false,
+  deepSearch: false,
+  deepSearchResults: null,
+  deepSearchQuery: "",
+  deepSearchSeq: 0,
+  deepSearchTimer: null,
   methodFilter: "ALL",
   graphFilter: "all",
   currentLocation: "",
@@ -330,16 +337,80 @@ function renderMethodFilterBar(routes = state.analysis?.routes || []) {
   bar.hidden = false;
 }
 
+async function runDeepSearch(query) {
+  const aid = state.analysis?.analysis_id;
+  const q = String(query || "").trim();
+  if (!aid || !state.deepSearch || q.length < 2) {
+    state.deepSearchResults = null;
+    state.deepSearchQuery = "";
+    renderRoutesList();
+    return;
+  }
+
+  const seq = ++state.deepSearchSeq;
+  try {
+    const res = await fetch(
+      `/api/analyses/${encodeURIComponent(aid)}/search?q=${encodeURIComponent(q)}`
+    );
+    if (!res.ok || seq !== state.deepSearchSeq) return;
+    const data = await res.json();
+    if (seq !== state.deepSearchSeq) return;
+
+    const map = new Map();
+    for (const match of data.matches || []) {
+      map.set(match.route_id, match.matched_symbols || []);
+    }
+    state.deepSearchResults = map;
+    state.deepSearchQuery = q.toLowerCase();
+    renderRoutesList();
+  } catch {
+    // Ignore transient search fetch errors while typing.
+  }
+}
+
+function handleRouteFilterChanged({ immediate = false } = {}) {
+  const q = (els.routeFilter.value || "").trim();
+  if (state.deepSearchTimer) {
+    clearTimeout(state.deepSearchTimer);
+    state.deepSearchTimer = null;
+  }
+  if (!state.deepSearch || q.length < 2) {
+    state.deepSearchSeq += 1;
+    state.deepSearchResults = null;
+    state.deepSearchQuery = "";
+    renderRoutesList();
+    return;
+  }
+
+  renderRoutesList();
+  if (immediate) {
+    runDeepSearch(q);
+  } else {
+    state.deepSearchTimer = setTimeout(() => runDeepSearch(q), 220);
+  }
+}
+
 function renderRoutesList() {
   const routes = state.analysis?.routes || [];
   const rawQuery = els.routeFilter.value || "";
   const q = rawQuery.trim().toLowerCase();
   syncFilterClearButton();
 
-  const filtered = filterRoutes(routes, {
-    query: rawQuery,
-    method: state.methodFilter,
-  });
+  const useDeepMatches =
+    state.deepSearch &&
+    q.length >= 2 &&
+    state.deepSearchResults instanceof Map &&
+    state.deepSearchQuery === q;
+
+  const filtered = useDeepMatches
+    ? filterRoutes(
+        routes.filter((r) => state.deepSearchResults.has(r.id)),
+        { query: "", method: state.methodFilter }
+      )
+    : filterRoutes(routes, {
+        query: rawQuery,
+        method: state.methodFilter,
+      });
 
   els.routesCount.textContent = String(filtered.length);
   els.tabRoutesCount.textContent = String(filtered.length);
@@ -363,8 +434,10 @@ function renderRoutesList() {
     clearBtn.addEventListener("click", () => {
       els.routeFilter.value = "";
       state.methodFilter = "ALL";
+      state.deepSearchResults = null;
+      state.deepSearchQuery = "";
       renderMethodFilterBar();
-      renderRoutesList();
+      handleRouteFilterChanged();
       els.routeFilter.focus();
     });
     emptyLi.appendChild(msg);
@@ -399,6 +472,15 @@ function renderRoutesList() {
 
     btn.appendChild(top);
     btn.appendChild(sub);
+    if (useDeepMatches) {
+      const hintText = formatMatchBadge(state.deepSearchResults.get(route.id));
+      if (hintText) {
+        const hint = document.createElement("div");
+        hint.className = "route-match-hint";
+        hint.textContent = hintText;
+        btn.appendChild(hint);
+      }
+    }
     btn.addEventListener("click", () => selectRoute(route.id, { switchMobileTab: true }));
     li.appendChild(btn);
     els.routeList.appendChild(li);
@@ -655,6 +737,9 @@ async function applyAnalysisSummary(
   state.selectedRouteId = null;
   state.routeDetail = null;
   state.methodFilter = "ALL";
+  state.deepSearchResults = null;
+  state.deepSearchQuery = "";
+  state.deepSearchSeq += 1;
   els.routeFilter.value = "";
   renderMethodFilterBar(data.routes);
 
@@ -764,12 +849,20 @@ els.copyLocationBtn.addEventListener("click", () =>
 els.copyGithubBtn.addEventListener("click", () =>
   copyTextWithFeedback(els.copyGithubBtn, state.currentGithubUrl, "Copy link")
 );
-els.routeFilter.addEventListener("input", renderRoutesList);
+els.routeFilter.addEventListener("input", () => handleRouteFilterChanged());
 els.routeFilterClear.addEventListener("click", () => {
   els.routeFilter.value = "";
-  renderRoutesList();
+  handleRouteFilterChanged();
   els.routeFilter.focus();
 });
+if (els.routeDeepBtn) {
+  els.routeDeepBtn.addEventListener("click", () => {
+    state.deepSearch = !state.deepSearch;
+    els.routeDeepBtn.classList.toggle("is-active", state.deepSearch);
+    els.routeDeepBtn.setAttribute("aria-pressed", String(state.deepSearch));
+    handleRouteFilterChanged({ immediate: true });
+  });
+}
 els.routeGroupBtn.addEventListener("click", () => {
   state.groupRoutes = !state.groupRoutes;
   els.routeGroupBtn.classList.toggle("is-active", state.groupRoutes);
@@ -904,7 +997,7 @@ document.addEventListener("keydown", (e) => {
   if (target === els.routeFilter && e.key === "Escape") {
     if (els.routeFilter.value) {
       els.routeFilter.value = "";
-      renderRoutesList();
+      handleRouteFilterChanged();
     }
     return;
   }

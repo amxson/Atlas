@@ -5,6 +5,7 @@ import {
   buildHashState,
   filterRoutes,
   findStepIndexForSelection,
+  formatMatchBadge,
   groupRoutesByTagOrPrefix,
   parseHashState,
 } from "../atlas/static/navigation.js";
@@ -122,4 +123,13 @@ test("filterRoutes filters by method pill and text query", () => {
     []
   );
   assert.deepEqual(filterRoutes([], { method: "GET", query: "a" }), []);
+});
+
+test("formatMatchBadge summarizes matched symbols cleanly", () => {
+  assert.equal(formatMatchBadge([]), "");
+  assert.equal(formatMatchBadge(["get_db"]), "uses get_db");
+  assert.equal(
+    formatMatchBadge(["get_db", "a", "b", "c"]),
+    "uses get_db, a, b (+1)"
+  );
 });

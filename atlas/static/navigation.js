@@ -156,3 +156,20 @@ export function filterRoutes(routes, { query = "", method = "ALL" } = {}) {
     );
   });
 }
+
+/**
+ * Format a compact hint listing matching dependencies or called symbols.
+ * @param {Array<string>} symbols
+ * @returns {string}
+ */
+export function formatMatchBadge(symbols) {
+  if (!Array.isArray(symbols) || symbols.length === 0) {
+    return "";
+  }
+  const shown = symbols.filter(Boolean).slice(0, 3);
+  if (shown.length === 0) {
+    return "";
+  }
+  const suffix = symbols.length > 3 ? ` (+${symbols.length - 3})` : "";
+  return `uses ${shown.join(", ")}${suffix}`;
+}
