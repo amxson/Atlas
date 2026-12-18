@@ -121,3 +121,38 @@ export function buildHashState({ repo = null, route = null, step = null } = {}) 
   const qs = params.toString();
   return qs ? `#${qs}` : "";
 }
+
+/**
+ * Filter routes by HTTP method pill and text query.
+ * @param {Array<object>} routes
+ * @param {{ query?: string, method?: string }} [options]
+ * @returns {Array<object>}
+ */
+export function filterRoutes(routes, { query = "", method = "ALL" } = {}) {
+  if (!Array.isArray(routes) || routes.length === 0) {
+    return [];
+  }
+  const targetMethod = String(method || "ALL").trim().toUpperCase();
+  const q = String(query || "").trim().toLowerCase();
+
+  return routes.filter((route) => {
+    if (
+      targetMethod &&
+      targetMethod !== "ALL" &&
+      String(route.method || "").toUpperCase() !== targetMethod
+    ) {
+      return false;
+    }
+    if (!q) {
+      return true;
+    }
+    return (
+      String(route.path || "").toLowerCase().includes(q) ||
+      String(route.method || "").toLowerCase().includes(q) ||
+      String(route.handler_name || "").toLowerCase().includes(q) ||
+      String(route.file || "").toLowerCase().includes(q) ||
+      (Array.isArray(route.tags) &&
+        route.tags.some((t) => String(t).toLowerCase().includes(q)))
+    );
+  });
+}

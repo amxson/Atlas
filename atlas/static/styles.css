@@ -506,6 +506,38 @@ button:disabled {
   background: var(--surface-hover);
 }
 
+.method-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: #f8f5ee;
+}
+
+.method-pill-btn {
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.method-pill-btn:hover {
+  background: var(--surface-tint);
+  color: var(--text);
+}
+
+.method-pill-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
 .route-list {
   list-style: none;
   margin: 0;

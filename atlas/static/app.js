@@ -2,6 +2,7 @@ import { GraphRenderer } from "./graph.js";
 import { graphToMermaid, routeDetailToJson } from "./export.js";
 import {
   buildHashState,
+  filterRoutes,
   findStepIndexForSelection,
   groupRoutesByTagOrPrefix,
   parseHashState,
@@ -39,6 +40,7 @@ const els = {
   routeGroupBtn: document.getElementById("route-group-btn"),
   routeFilter: document.getElementById("route-filter"),
   routeFilterClear: document.getElementById("route-filter-clear"),
+  methodFilterBar: document.getElementById("method-filter-bar"),
   routeList: document.getElementById("route-list"),
   activeMethod: document.getElementById("active-method"),
   activePath: document.getElementById("active-path"),
@@ -83,6 +85,7 @@ const state = {
   orientation: window.innerWidth <= 860 ? "vertical" : "horizontal",
   userPinnedOrientation: false,
   groupRoutes: false,
+  methodFilter: "ALL",
   currentLocation: "",
   currentGithubUrl: "",
   mobileTab: "routes",
@@ -265,22 +268,55 @@ function showEdgeEvidence(edge) {
   renderCodeSnippet(els.evidenceCode, edge.snippet);
 }
 
+const METHOD_ORDER = ["GET", "POST", "PUT", "PATCH", "DELETE", "WS"];
+
+function renderMethodFilterBar(routes = state.analysis?.routes || []) {
+  const bar = els.methodFilterBar;
+  if (!bar) return;
+  bar.innerHTML = "";
+  if (!Array.isArray(routes) || routes.length === 0) {
+    bar.hidden = true;
+    return;
+  }
+
+  const seen = new Set(routes.map((r) => String(r.method || "").toUpperCase()).filter(Boolean));
+  const ordered = [
+    ...METHOD_ORDER.filter((m) => seen.has(m)),
+    ...Array.from(seen)
+      .filter((m) => !METHOD_ORDER.includes(m))
+      .sort((a, b) => a.localeCompare(b)),
+  ];
+  const options = ["ALL", ...ordered];
+
+  for (const method of options) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "method-pill-btn";
+    btn.dataset.method = method;
+    btn.textContent = method;
+    const isActive = state.methodFilter === method;
+    btn.classList.toggle("is-active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
+    btn.addEventListener("click", () => {
+      state.methodFilter = method;
+      renderMethodFilterBar();
+      renderRoutesList();
+    });
+    bar.appendChild(btn);
+  }
+  bar.hidden = false;
+}
+
 function renderRoutesList() {
   const routes = state.analysis?.routes || [];
   const rawQuery = els.routeFilter.value || "";
   const q = rawQuery.trim().toLowerCase();
   syncFilterClearButton();
 
-  const filtered = q
-    ? routes.filter(
-        (r) =>
-          r.path.toLowerCase().includes(q) ||
-          r.method.toLowerCase().includes(q) ||
-          r.handler_name.toLowerCase().includes(q) ||
-          r.file.toLowerCase().includes(q) ||
-          (r.tags || []).some((t) => t.toLowerCase().includes(q))
-      )
-    : routes;
+  const filtered = filterRoutes(routes, {
+    query: rawQuery,
+    method: state.methodFilter,
+  });
 
   els.routesCount.textContent = String(filtered.length);
   els.tabRoutesCount.textContent = String(filtered.length);
@@ -290,13 +326,21 @@ function renderRoutesList() {
     const emptyLi = document.createElement("li");
     emptyLi.className = "route-empty-state";
     const msg = document.createElement("p");
-    msg.textContent = `No routes match "${rawQuery.trim()}".`;
+    const desc = [
+      state.methodFilter !== "ALL" ? state.methodFilter : "",
+      q ? `"${rawQuery.trim()}"` : "",
+    ]
+      .filter(Boolean)
+      .join(" + ");
+    msg.textContent = desc ? `No routes match ${desc}.` : "No routes match.";
     const clearBtn = document.createElement("button");
     clearBtn.type = "button";
     clearBtn.className = "btn-secondary";
     clearBtn.textContent = "Clear filter";
     clearBtn.addEventListener("click", () => {
       els.routeFilter.value = "";
+      state.methodFilter = "ALL";
+      renderMethodFilterBar();
       renderRoutesList();
       els.routeFilter.focus();
     });
@@ -582,7 +626,9 @@ async function applyAnalysisSummary(
   state.repoUrl = repoUrl;
   state.selectedRouteId = null;
   state.routeDetail = null;
+  state.methodFilter = "ALL";
   els.routeFilter.value = "";
+  renderMethodFilterBar(data.routes);
 
   els.emptyState.hidden = true;
   els.repoBar.hidden = false;

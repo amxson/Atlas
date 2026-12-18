@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   buildHashState,
+  filterRoutes,
   findStepIndexForSelection,
   groupRoutesByTagOrPrefix,
   parseHashState,
@@ -98,4 +99,27 @@ test("buildHashState and parseHashState roundtrip repo, route, and step", () => 
     route: null,
     step: null,
   });
+});
+
+test("filterRoutes filters by method pill and text query", () => {
+  const routes = [
+    { id: "1", method: "GET", path: "/articles", handler_name: "list_articles", file: "articles.py", tags: ["articles"] },
+    { id: "2", method: "POST", path: "/articles", handler_name: "create_article", file: "articles.py", tags: ["articles"] },
+    { id: "3", method: "DELETE", path: "/users/{id}", handler_name: "remove_user", file: "users.py", tags: ["users"] },
+  ];
+
+  assert.equal(filterRoutes(routes).length, 3);
+  assert.deepEqual(
+    filterRoutes(routes, { method: "DELETE" }).map((r) => r.id),
+    ["3"]
+  );
+  assert.deepEqual(
+    filterRoutes(routes, { method: "post", query: "articles" }).map((r) => r.id),
+    ["2"]
+  );
+  assert.deepEqual(
+    filterRoutes(routes, { method: "GET", query: "users" }),
+    []
+  );
+  assert.deepEqual(filterRoutes([], { method: "GET", query: "a" }), []);
 });
