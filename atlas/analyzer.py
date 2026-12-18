@@ -182,6 +182,7 @@ class ModuleIndex:
     functions: dict[str, FunctionRecord] = field(default_factory=dict)
     classes: dict[str, ClassRecord] = field(default_factory=dict)
     fastapi_vars: set[str] = field(default_factory=set)
+    app_deps: dict[str, list[tuple[str, ast.expr, int]]] = field(default_factory=dict)
     router_vars: dict[str, RouterDef] = field(default_factory=dict)
     include_calls: list[IncludeRouterCall] = field(default_factory=list)
     api_route_calls: list[PendingApiRouteCall] = field(default_factory=list)
@@ -729,6 +730,12 @@ class RepositoryAnalyzer:
             return
         if self._callee_matches(value.func, mod, "FastAPI"):
             mod.fastapi_vars.add(var_name)
+            deps: list[tuple[str, ast.expr, int]] = []
+            for kw in value.keywords:
+                if kw.arg == "dependencies":
+                    deps.extend(_extract_depends_from_list(kw.value, mod))
+            if deps:
+                mod.app_deps[var_name] = deps
             return
         if self._callee_matches(value.func, mod, "APIRouter"):
             prefix = ""
@@ -1241,7 +1248,9 @@ class RepositoryAnalyzer:
         ] = {}
 
         for root in app_roots:
-            mount_states.setdefault(root, []).append(([], [], []))
+            root_mod = self.modules_by_name.get(root[0])
+            root_deps = list(root_mod.app_deps.get(root[1], [])) if root_mod else []
+            mount_states.setdefault(root, []).append(([], [], root_deps))
 
         # BFS across include_router edges with cycle guard.
         queue: deque[
@@ -1254,7 +1263,9 @@ class RepositoryAnalyzer:
             ]
         ] = deque()
         for root in app_roots:
-            queue.append((root, [], [], [], frozenset([root])))
+            root_mod = self.modules_by_name.get(root[0])
+            root_deps = list(root_mod.app_deps.get(root[1], [])) if root_mod else []
+            queue.append((root, [], [], root_deps, frozenset([root])))
 
         while queue:
             cur_key, prefixes, tags, deps, visited = queue.popleft()
@@ -1289,8 +1300,16 @@ class RepositoryAnalyzer:
                 if child_prefix:
                     next_prefixes.append(child_prefix)
 
+                child_app_deps = (
+                    child_mod.app_deps.get(child_key[1], []) if child_mod else []
+                )
                 next_tags = list(dict.fromkeys([*tags, *inc.tags, *(child_router.tags if child_router else [])]))
-                next_deps = [*deps, *inc.dependencies, *(child_router.dependencies if child_router else [])]
+                next_deps = [
+                    *deps,
+                    *inc.dependencies,
+                    *(child_router.dependencies if child_router else []),
+                    *child_app_deps,
+                ]
                 mount_states.setdefault(child_key, []).append(
                     (next_prefixes, next_tags, next_deps)
                 )

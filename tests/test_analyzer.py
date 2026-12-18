@@ -727,6 +727,52 @@ app.mount("/billing", billing_app)
     assert "/invoices/summary" not in paths
 
 
+def test_inherits_app_level_dependencies_across_routes():
+    files = {
+        "deps.py": """
+def check_hmac():
+    return True
+
+
+def verify_api_key():
+    return check_hmac()
+""",
+        "items.py": """
+from fastapi import APIRouter
+
+router = APIRouter(prefix="/items")
+
+
+@router.get("")
+def list_items():
+    return []
+""",
+        "main.py": """
+from fastapi import Depends, FastAPI
+from deps import verify_api_key
+from items import router as items_router
+
+app = FastAPI(dependencies=[Depends(verify_api_key)])
+app.include_router(items_router)
+
+
+@app.get("/ping")
+def ping():
+    return {"ok": True}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("app-deps-id")
+    by_path = {r.path: r for r in summary.routes}
+
+    for path in ("/ping", "/items"):
+        graph = analyzer.build_route_graph(by_path[path].id)
+        labels = {n.label for n in graph.nodes}
+        assert "verify_api_key" in labels
+        assert "check_hmac" in labels
+
+
+
 
 
 
