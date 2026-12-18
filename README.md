@@ -6,11 +6,11 @@ Atlas is a local web tool for reading FastAPI codebases without running them. Pa
 
 - Downloads a public GitHub repository archive strictly in memory (up to 15 MB zip, 250 Python files, 2.5 MB of source text), or scans a local directory passed with `--dir`.
 - Parses Python source files as text using Python's standard `ast` module. Nothing from the target repository is imported or executed.
-- Discovers FastAPI routes from literal `@app.<method>` and `@router.<method>` decorators, `@router.api_route(...)`, `@app.websocket` / `@router.websocket` (`WS`), imperative `add_api_route(...)` calls, and chained `include_router(...)` prefixes (including imported constants and static `Settings` class defaults).
-- Extracts route metadata (`response_model`, `status_code`, and tags) and displays resolved vs. unresolved counts alongside the prefix chain.
-- Traces `Depends(...)` / `Security(...)` injections (including `Annotated[..., Depends(...)]`, dependency factories, and callable dependency classes), direct function calls, module calls, and class instance calls inferred from annotations or `Depends(...)` up to 4 hops deep (capped at 28 nodes).
-- Builds a clickable SVG graph (with connected neighborhood highlighting) and a matching step-by-step walkthrough with line-numbered code snippets, `Copy file:line` / `Copy link` buttons, and `#L` links back to GitHub.
-- Supports grouping routes by tag or prefix, keyboard navigation (`←` / `→`, `/`, `Esc`, `?`), shareable URL hash state (`#repo=...&route=...&step=...`), and copying the active route graph as `Mermaid` or `JSON`.
+- Discovers FastAPI routes from literal `@app.<method>` and `@router.<method>` decorators, `@router.api_route(...)`, `@app.websocket` / `@router.websocket` (`WS`), imperative `add_api_route(...)` calls, `app.mount(...)` sub-applications, and chained `include_router(...)` prefixes (including imported constants and static `Settings` class defaults).
+- Extracts route metadata (`response_model`, `status_code`, `tags`, and `async` handler flags) and displays resolved vs. unresolved counts alongside the prefix chain.
+- Traces `Depends(...)` / `Security(...)` injections (including app-level `FastAPI(dependencies=[...])`, `Annotated[..., Depends(...)]`, dependency factories, callable dependency classes, and `yield` cleanup dependencies), `BackgroundTasks.add_task(...)` callbacks, direct/module calls, and class methods (including inherited base-class methods on `self`, `cls`, or typed instances) up to 4 hops deep (capped at 28 nodes).
+- Builds a clickable SVG graph (with `ASYNC` / `YIELD` badges, connected neighborhood highlighting, and `All` / `Resolved` / `Unresolved` filtering) paired with a step-by-step walkthrough featuring **Call site** / **Definition** snippet tabs, `Copy file:line` / `Copy link` buttons, and `#L` links back to GitHub.
+- Supports filtering routes by HTTP method, grouping by tag or prefix, searching inside called functions and dependencies (`Calls` toggle backed by `/api/analyses/{id}/search`), recent repository history, keyboard shortcuts (`←` / `→`, `f` Fit, `v` orientation, `/`, `Esc`, `?`), URL hash state (`#repo=...&route=...&step=...`), and exporting the active route graph as `Mermaid`, standalone `SVG`, or `JSON`.
 - Marks external imports, unannotated object methods, and chained or dynamic calls clearly as **Unresolved** instead of guessing.
 
 ## How to run it
@@ -37,10 +37,12 @@ python3 -m venv .venv
 .venv/bin/python -m atlas
 ```
 
-Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. You can pass `--dir <path>` to inspect a local FastAPI project directly on startup, or set `--host` / `--port` (or `ATLAS_HOST` and `ATLAS_PORT`):
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. You can pass `--dir <path>` to inspect a local FastAPI project directly on startup, set `--host` / `--port` (or `ATLAS_HOST` and `ATLAS_PORT`), or print route data headlessly with `--list-routes` / `--export-mermaid`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m atlas --dir ..\my-fastapi-app --port 8080
+.\.venv\Scripts\python.exe -m atlas --dir tests/fixtures/bookstore_api --list-routes
+.\.venv\Scripts\python.exe -m atlas --dir tests/fixtures/bookstore_api --export-mermaid "/api/v1/books/{book_id}"
 ```
 
 To run the test suites (also checked by `.github/workflows/ci.yml`):
