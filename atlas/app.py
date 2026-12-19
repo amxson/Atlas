@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from atlas.github import AtlasError, RepoNotFoundError
-from atlas.models import AnalysisSummary, RouteDetail, RouteSearchResponse
+from atlas.models import AnalysisSummary, RepoOverview, RouteDetail, RouteSearchResponse
 from atlas.service import AnalysisService
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -75,6 +75,13 @@ def create_app(
     )
     async def search_routes(analysis_id: str, q: str = "") -> RouteSearchResponse:
         return svc.search_routes(analysis_id, q)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/overview",
+        response_model=RepoOverview,
+    )
+    async def repo_overview(analysis_id: str) -> RepoOverview:
+        return svc.get_overview(analysis_id)
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

@@ -23,7 +23,9 @@ from atlas.github import (
 from atlas.lesson import build_lesson
 from atlas.models import (
     AnalysisSummary,
+    DependencyUsage,
     RepoMetadata,
+    RepoOverview,
     RouteDetail,
     RouteGraph,
     RouteSearchMatch,
@@ -205,3 +207,62 @@ class AnalysisService:
                 )
 
         return RouteSearchResponse(query=cleaned, matches=matches)
+
+    def get_overview(self, analysis_id: str) -> RepoOverview:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+
+        method_counts: dict[str, int] = {}
+        resolved_ids: set[str] = set()
+        unresolved_ids: set[str] = set()
+        dep_map: dict[str, dict[str, object]] = {}
+
+        for route in cached.summary.routes:
+            method_counts[route.method] = method_counts.get(route.method, 0) + 1
+            graph = self._get_or_build_graph(cached, route.id)
+            for node in graph.nodes:
+                if node.resolved:
+                    resolved_ids.add(node.id)
+                else:
+                    unresolved_ids.add(node.id)
+                if node.kind == "dependency" and node.resolved:
+                    entry = dep_map.get(node.qualname)
+                    if entry is None:
+                        dep_map[node.qualname] = {
+                            "name": node.label,
+                            "qualname": node.qualname,
+                            "file": node.file,
+                            "line": node.line,
+                            "route_ids": [route.id],
+                        }
+                    else:
+                        rids = entry["route_ids"]
+                        assert isinstance(rids, list)
+                        if route.id not in rids:
+                            rids.append(route.id)
+
+        top_deps = [
+            DependencyUsage(
+                name=str(item["name"]),
+                qualname=str(item["qualname"]),
+                file=item["file"] if isinstance(item["file"], str) else None,
+                line=item["line"] if isinstance(item["line"], int) else None,
+                route_count=len(item["route_ids"]),  # type: ignore[arg-type]
+                route_ids=list(item["route_ids"]),  # type: ignore[arg-type]
+            )
+            for item in dep_map.values()
+        ]
+        top_deps.sort(key=lambda d: (-d.route_count, d.name.lower()))
+
+        return RepoOverview(
+            method_counts=dict(sorted(method_counts.items())),
+            total_routes=len(cached.summary.routes),
+            total_resolved_nodes=len(resolved_ids),
+            total_unresolved_nodes=len(unresolved_ids),
+            hooks_count=len(cached.summary.hooks),
+            top_dependencies=top_deps[:12],
+        )

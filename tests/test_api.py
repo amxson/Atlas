@@ -199,4 +199,26 @@ def test_cli_list_routes_and_export_mermaid(capsys):
     assert no_match_exc.value.code == 1
 
 
+def test_repo_overview_endpoint():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+
+    local_payload = client.get("/api/local").json()
+    aid = local_payload["analysis_id"]
+
+    res = client.get(f"/api/analyses/{aid}/overview")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total_routes"] == 7
+    assert data["method_counts"]["GET"] >= 4
+    assert data["total_resolved_nodes"] > 0
+    assert data["total_unresolved_nodes"] > 0
+    assert any(d["name"] == "get_db" for d in data["top_dependencies"])
+    assert data["top_dependencies"][0]["route_count"] >= 2
+
+    missing = client.get("/api/analyses/nope/overview")
+    assert missing.status_code == 404
+
+
+
 

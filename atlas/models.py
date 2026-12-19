@@ -178,3 +178,25 @@ class RouteSearchResponse(BaseModel):
 
     query: str
     matches: list[RouteSearchMatch] = Field(default_factory=list)
+
+
+class DependencyUsage(BaseModel):
+    """A resolved dependency shared across one or more routes."""
+
+    name: str
+    qualname: str
+    file: str | None = None
+    line: int | None = None
+    route_count: int
+    route_ids: list[str] = Field(default_factory=list)
+
+
+class RepoOverview(BaseModel):
+    """Aggregate route, coverage, hook, and dependency summary for an analysis."""
+
+    method_counts: dict[str, int] = Field(default_factory=dict)
+    total_routes: int = 0
+    total_resolved_nodes: int = 0
+    total_unresolved_nodes: int = 0
+    hooks_count: int = 0
+    top_dependencies: list[DependencyUsage] = Field(default_factory=list)
