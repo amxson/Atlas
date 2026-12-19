@@ -21,11 +21,15 @@ function truncateText(text, maxChars) {
 }
 
 export class GraphRenderer {
-  constructor(container, { onSelectNode, onSelectEdge, onZoomChange } = {}) {
+  constructor(
+    container,
+    { onSelectNode, onSelectEdge, onZoomChange, onClearSelection } = {}
+  ) {
     this.container = container;
     this.onSelectNode = onSelectNode || (() => {});
     this.onSelectEdge = onSelectEdge || (() => {});
     this.onZoomChange = onZoomChange || (() => {});
+    this.onClearSelection = onClearSelection || (() => {});
 
     this.graph = null;
     this.layout = null;
@@ -37,6 +41,7 @@ export class GraphRenderer {
     this.tx = 0;
     this.ty = 0;
     this._dragging = false;
+    this._dragMoved = 0;
     this._dragStart = { x: 0, y: 0 };
     this._panStart = { tx: 0, ty: 0 };
 
@@ -69,6 +74,7 @@ export class GraphRenderer {
     this.svg.addEventListener("pointerdown", (e) => {
       if (e.target.closest("[data-interactive]")) return;
       this._dragging = true;
+      this._dragMoved = 0;
       this._dragStart = { x: e.clientX, y: e.clientY };
       this._panStart = { tx: this.tx, ty: this.ty };
       this.svg.setPointerCapture?.(e.pointerId);
@@ -79,17 +85,31 @@ export class GraphRenderer {
       if (!this._dragging) return;
       const dx = e.clientX - this._dragStart.x;
       const dy = e.clientY - this._dragStart.y;
+      this._dragMoved = Math.max(this._dragMoved, Math.hypot(dx, dy));
       this.tx = this._panStart.tx + dx;
       this.ty = this._panStart.ty + dy;
       this._applyTransform();
     });
 
-    const stopDrag = () => {
+    const stopDrag = (e) => {
+      const wasClick =
+        e?.type === "pointerup" && this._dragging && this._dragMoved < 4;
       this._dragging = false;
       this.svg.classList.remove("is-panning");
+      if (wasClick && !e.target.closest?.("[data-interactive]")) {
+        if (this.selectedNodeId || this.selectedEdgeId) {
+          this.setSelection({ nodeId: null, edgeId: null });
+          this.onClearSelection();
+        }
+      }
     };
     this.svg.addEventListener("pointerup", stopDrag);
     this.svg.addEventListener("pointercancel", stopDrag);
+
+    this.svg.addEventListener("dblclick", (e) => {
+      if (!this.layout || e.target.closest("[data-interactive]")) return;
+      this.fitToContainer();
+    });
 
     this.svg.addEventListener(
       "wheel",
@@ -148,6 +168,19 @@ export class GraphRenderer {
   zoomBy(factor) {
     const next = Math.min(2.2, Math.max(0.15, this.scale * factor));
     this.scale = next;
+    this._applyTransform();
+    this.onZoomChange(this.scale);
+  }
+
+  resetZoom() {
+    if (!this.layout) return;
+    const rect = this.container.getBoundingClientRect();
+    const availW = Math.max(280, Math.round(rect.width) || 640);
+    const availH = Math.max(240, Math.round(rect.height) || 360);
+    this.svg.setAttribute("viewBox", `0 0 ${availW} ${availH}`);
+    this.scale = 1;
+    this.tx = Math.max(12, (availW - this.layout.width) / 2);
+    this.ty = Math.max(12, (availH - this.layout.height) / 2);
     this._applyTransform();
     this.onZoomChange(this.scale);
   }

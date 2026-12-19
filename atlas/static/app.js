@@ -1087,6 +1087,7 @@ if (els.graphFilterBar) {
 
 els.zoomInBtn.addEventListener("click", () => renderer.zoomBy(1.18));
 els.zoomOutBtn.addEventListener("click", () => renderer.zoomBy(0.84));
+els.zoomLabel.addEventListener("click", () => renderer.resetZoom());
 els.zoomFitBtn.addEventListener("click", () => renderer.fitToContainer());
 els.orientBtn.addEventListener("click", toggleOrientation);
 function routeExportSlug(route) {

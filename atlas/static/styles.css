@@ -789,8 +789,18 @@ button:disabled {
   font-family: var(--mono);
   font-size: 0.74rem;
   color: var(--muted);
-  min-width: 40px;
+  min-width: 44px;
   text-align: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 3px 5px;
+}
+
+.zoom-label:hover {
+  background: var(--surface-tint);
+  border-color: var(--border-strong);
+  color: var(--text);
 }
 
 .route-meta-strip {
