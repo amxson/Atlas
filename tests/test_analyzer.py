@@ -812,6 +812,58 @@ async def greet(name: str, session=Depends(get_session)):
     assert by_label["build_greeting"].is_generator is False
 
 
+def test_evaluates_static_fstrings_in_paths_and_prefixes():
+    files = {
+        "config.py": """
+API_VERSION = "v2"
+
+
+class Settings:
+    BASE_PREFIX = "/api"
+
+
+settings = Settings()
+""",
+        "routes.py": """
+from fastapi import APIRouter
+from config import API_VERSION
+
+RESOURCE = "widgets"
+router = APIRouter(prefix=f"/{API_VERSION}")
+
+
+@router.get(f"/{RESOURCE}/{{widget_id}}")
+def get_widget(widget_id: int):
+    return {"id": widget_id}
+""",
+        "main.py": """
+from fastapi import FastAPI
+from config import settings
+from routes import router
+
+app = FastAPI()
+app.include_router(router, prefix=f"{settings.BASE_PREFIX}/public")
+
+
+@app.get(f"{settings.BASE_PREFIX}/status")
+def status():
+    return {"ok": True}
+
+
+@app.get(f"/{get_segment()}")
+def skipped():
+    return {"ok": False}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("fstring-id")
+    paths = [r.path for r in summary.routes]
+    assert "/api/public/v2/widgets/{widget_id}" in paths
+    assert "/api/status" in paths
+    assert any("dynamic route path" in w.lower() for w in summary.warnings)
+
+
+
 
 
 

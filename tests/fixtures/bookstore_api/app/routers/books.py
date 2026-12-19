@@ -6,7 +6,7 @@ from app.deps import DbDep, require_api_key
 from app.helpers import format_book
 from app.services import catalog
 
-DYNAMIC_PATH = "/dynamic-ignored"
+DYNAMIC_PATH = str(object())
 router = APIRouter(prefix="/books", tags=["books"])
 
 

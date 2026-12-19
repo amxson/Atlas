@@ -150,6 +150,7 @@ class RouteDecoratorHit:
     handler: FunctionRecord
     response_model: str | None = None
     status_code: str | None = None
+    path_expr: ast.expr | None = None
 
 
 @dataclass
@@ -264,6 +265,23 @@ def _eval_str_expr(expr: ast.expr, string_consts: dict[str, str]) -> str | None:
         right = _eval_str_expr(expr.right, string_consts)
         if left is not None and right is not None:
             return left + right
+    if isinstance(expr, ast.JoinedStr):
+        parts: list[str] = []
+        for part in expr.values:
+            if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                parts.append(part.value)
+            elif (
+                isinstance(part, ast.FormattedValue)
+                and part.format_spec is None
+                and part.conversion == -1
+            ):
+                val = _eval_str_expr(part.value, string_consts)
+                if val is None:
+                    return None
+                parts.append(val)
+            else:
+                return None
+        return "".join(parts)
     return None
 
 
@@ -1010,11 +1028,10 @@ class RepositoryAnalyzer:
                 continue
 
             local_path = _eval_str_expr(path_expr, mod.string_consts)
+            deferred_path_expr: ast.expr | None = None
             if local_path is None:
-                self.warnings.append(
-                    f"Skipped dynamic route path in {mod.file}:{dec.lineno}"
-                )
-                continue
+                local_path = ""
+                deferred_path_expr = path_expr
 
             mod.route_hits.append(
                 RouteDecoratorHit(
@@ -1029,6 +1046,7 @@ class RepositoryAnalyzer:
                     handler=fn,
                     response_model=response_model,
                     status_code=status_code,
+                    path_expr=deferred_path_expr,
                 )
             )
 
@@ -1141,6 +1159,23 @@ class RepositoryAnalyzer:
             if left is not None and right is not None:
                 return left + right
             return None
+        if isinstance(expr, ast.JoinedStr):
+            parts: list[str] = []
+            for part in expr.values:
+                if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                    parts.append(part.value)
+                elif (
+                    isinstance(part, ast.FormattedValue)
+                    and part.format_spec is None
+                    and part.conversion == -1
+                ):
+                    val = self._resolve_prefix_expr(mod, part.value, scope_var_types)
+                    if val is None:
+                        return None
+                    parts.append(val)
+                else:
+                    return None
+            return "".join(parts)
         if isinstance(expr, ast.Name):
             imp = mod.imports.get(expr.id)
             if imp and "." in imp:
@@ -1353,6 +1388,15 @@ class RepositoryAnalyzer:
         seen_route_ids: set[str] = set()
         for mod in self.modules_by_file.values():
             for hit in mod.route_hits:
+                local_path = hit.local_path
+                if hit.path_expr is not None and not local_path:
+                    resolved_path = self._resolve_prefix_expr(mod, hit.path_expr)
+                    if resolved_path is None:
+                        self.warnings.append(
+                            f"Skipped dynamic route path in {hit.file}:{hit.decorator_line}"
+                        )
+                        continue
+                    local_path = resolved_path
                 key = (hit.module, hit.target_var)
                 states = mount_states.get(key) or [([], [], [])]
                 doc_first = None
@@ -1363,7 +1407,7 @@ class RepositoryAnalyzer:
                         doc_first = first_line
 
                 for prefixes, inherited_tags, inherited_deps in states:
-                    full_path = join_paths([*prefixes, hit.local_path])
+                    full_path = join_paths([*prefixes, local_path])
                     combined_tags = list(dict.fromkeys([*inherited_tags, *hit.tags]))
                     combined_deps = [*inherited_deps, *hit.dependencies]
 
@@ -1378,7 +1422,7 @@ class RepositoryAnalyzer:
                             id=rid,
                             method=method,
                             path=full_path,
-                            local_path=hit.local_path,
+                            local_path=local_path,
                             handler_name=hit.handler.name,
                             file=hit.file,
                             line=hit.handler.line,
