@@ -78,6 +78,15 @@
         <span id="repo-stats" class="muted"></span>
       </div>
       <div class="repo-bar-right">
+        <button
+          id="overview-btn"
+          type="button"
+          class="btn-ghost"
+          aria-expanded="false"
+          title="Show repository overview (o)"
+        >
+          Overview
+        </button>
         <details id="hooks-box" class="hooks-box" hidden>
           <summary id="hooks-summary"></summary>
           <ul id="hooks-list"></ul>
@@ -339,6 +348,31 @@
         <ol id="lesson-steps" class="lesson-steps"></ol>
       </aside>
     </main>
+
+    <div id="overview-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="overview-title" hidden>
+      <div class="modal-card overview-modal-card">
+        <div class="modal-head">
+          <h2 id="overview-title">Repository Overview</h2>
+          <button id="overview-close" type="button" class="btn-ghost" aria-label="Close overview">
+            Close
+          </button>
+        </div>
+        <div id="overview-body" class="overview-body">
+          <div class="overview-section">
+            <h3>Methods</h3>
+            <div id="overview-methods" class="overview-methods"></div>
+          </div>
+          <div class="overview-section">
+            <h3>Static Coverage</h3>
+            <div id="overview-coverage" class="overview-coverage"></div>
+          </div>
+          <div class="overview-section">
+            <h3>Shared Dependencies</h3>
+            <ul id="overview-deps" class="overview-deps"></ul>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div id="shortcuts-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>
       <div class="modal-card">

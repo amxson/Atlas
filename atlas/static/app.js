@@ -36,6 +36,12 @@ const els = {
   repoLink: document.getElementById("repo-link"),
   repoRef: document.getElementById("repo-ref"),
   repoStats: document.getElementById("repo-stats"),
+  overviewBtn: document.getElementById("overview-btn"),
+  overviewModal: document.getElementById("overview-modal"),
+  overviewClose: document.getElementById("overview-close"),
+  overviewMethods: document.getElementById("overview-methods"),
+  overviewCoverage: document.getElementById("overview-coverage"),
+  overviewDeps: document.getElementById("overview-deps"),
   hooksBox: document.getElementById("hooks-box"),
   hooksSummary: document.getElementById("hooks-summary"),
   hooksList: document.getElementById("hooks-list"),
@@ -116,6 +122,7 @@ const state = {
   snippetTab: "call",
   currentLocation: "",
   currentGithubUrl: "",
+  overviewCache: new Map(),
   mobileTab: "routes",
 };
 
@@ -1165,6 +1172,146 @@ if (els.snippetTabTarget) {
   });
 }
 
+function setOverviewOpen(open) {
+  if (!els.overviewModal || !els.overviewBtn) return;
+  els.overviewModal.hidden = !open;
+  els.overviewBtn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    els.overviewClose?.focus();
+    loadAndRenderOverview();
+  }
+}
+
+function renderOverview(data) {
+  if (els.overviewMethods) {
+    els.overviewMethods.innerHTML = "";
+    const entries = Object.entries(data.method_counts || {});
+    for (const [method, count] of entries) {
+      const chip = document.createElement("span");
+      chip.className = `overview-method-chip method-${method}`;
+      chip.textContent = `${method} · ${count}`;
+      els.overviewMethods.appendChild(chip);
+    }
+    const hooksChip = document.createElement("span");
+    hooksChip.className = "overview-method-chip";
+    hooksChip.textContent = `${data.hooks_count || 0} hook(s)`;
+    els.overviewMethods.appendChild(hooksChip);
+  }
+
+  if (els.overviewCoverage) {
+    els.overviewCoverage.innerHTML = "";
+    const resolved = Number(data.total_resolved_nodes) || 0;
+    const unresolved = Number(data.total_unresolved_nodes) || 0;
+    const total = resolved + unresolved;
+    const pct = total > 0 ? Math.round((resolved / total) * 100) : 0;
+
+    const summaryRow = document.createElement("div");
+    summaryRow.className = "coverage-summary";
+    const left = document.createElement("span");
+    left.textContent = `${resolved} resolved · ${unresolved} unresolved nodes`;
+    const right = document.createElement("span");
+    right.textContent = `${pct}% resolved`;
+    summaryRow.appendChild(left);
+    summaryRow.appendChild(right);
+
+    const bar = document.createElement("div");
+    bar.className = "coverage-bar";
+    const fill = document.createElement("div");
+    fill.className = "coverage-fill";
+    fill.style.width = `${pct}%`;
+    bar.appendChild(fill);
+
+    els.overviewCoverage.appendChild(summaryRow);
+    els.overviewCoverage.appendChild(bar);
+  }
+
+  if (els.overviewDeps) {
+    els.overviewDeps.innerHTML = "";
+    const deps = Array.isArray(data.top_dependencies) ? data.top_dependencies : [];
+    if (deps.length === 0) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "No shared dependencies detected.";
+      els.overviewDeps.appendChild(li);
+      return;
+    }
+
+    for (const dep of deps) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "overview-dep-btn";
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = dep.name;
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "overview-dep-meta";
+      metaSpan.textContent = `${dep.route_count} route${dep.route_count === 1 ? "" : "s"}`;
+      btn.appendChild(nameSpan);
+      btn.appendChild(metaSpan);
+      btn.title = dep.file ? `${dep.file}:${dep.line || 1} — filter routes using ${dep.name}` : dep.qualname;
+      btn.addEventListener("click", () => {
+        setOverviewOpen(false);
+        if (!state.deepSearch && els.routeDeepBtn) {
+          state.deepSearch = true;
+          els.routeDeepBtn.classList.add("is-active");
+          els.routeDeepBtn.setAttribute("aria-pressed", "true");
+        }
+        state.methodFilter = "ALL";
+        renderMethodFilterBar();
+        els.routeFilter.value = dep.name;
+        handleRouteFilterChanged({ immediate: true });
+        if (window.innerWidth <= 860) {
+          setMobileTab("routes");
+        }
+      });
+      li.appendChild(btn);
+      els.overviewDeps.appendChild(li);
+    }
+  }
+}
+
+async function loadAndRenderOverview() {
+  const aid = state.analysis?.analysis_id;
+  if (!aid) return;
+  if (state.overviewCache.has(aid)) {
+    renderOverview(state.overviewCache.get(aid));
+    return;
+  }
+  if (els.overviewDeps) {
+    els.overviewDeps.innerHTML = '<li class="muted">Loading overview…</li>';
+  }
+  try {
+    const res = await fetch(`/api/analyses/${encodeURIComponent(aid)}/overview`);
+    const data = await res.json();
+    if (!res.ok) {
+      showError(data.detail || "Could not load repository overview.");
+      setOverviewOpen(false);
+      return;
+    }
+    state.overviewCache.set(aid, data);
+    renderOverview(data);
+  } catch (err) {
+    showError(`Failed loading overview: ${err.message}`);
+    setOverviewOpen(false);
+  }
+}
+
+if (els.overviewBtn) {
+  els.overviewBtn.addEventListener("click", () =>
+    setOverviewOpen(els.overviewModal.hidden)
+  );
+}
+if (els.overviewClose) {
+  els.overviewClose.addEventListener("click", () => setOverviewOpen(false));
+}
+if (els.overviewModal) {
+  els.overviewModal.addEventListener("click", (e) => {
+    if (e.target === els.overviewModal) {
+      setOverviewOpen(false);
+    }
+  });
+}
+
 function setShortcutsOpen(open) {
   els.shortcutsModal.hidden = !open;
   els.shortcutsBtn.setAttribute("aria-expanded", String(open));
@@ -1185,6 +1332,12 @@ els.shortcutsModal.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (els.overviewModal && !els.overviewModal.hidden && e.key === "Escape") {
+    e.preventDefault();
+    setOverviewOpen(false);
+    return;
+  }
 
   if (!els.shortcutsModal.hidden && e.key === "Escape") {
     e.preventDefault();
