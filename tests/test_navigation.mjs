@@ -7,6 +7,7 @@ import {
   findStepIndexForSelection,
   formatMatchBadge,
   groupRoutesByTagOrPrefix,
+  nextRouteId,
   parseHashState,
   recordRecentRepo,
 } from "../atlas/static/navigation.js";
@@ -160,4 +161,15 @@ test("recordRecentRepo deduplicates, trims, moves latest first, and caps length"
   assert.equal(step3.length, 5);
   assert.equal(step3[0], "https://github.com/a/six");
   assert.ok(!step3.includes("https://github.com/a/five"));
+});
+
+test("nextRouteId steps forward, backward, clamps bounds, and handles empty list", () => {
+  const routes = [{ id: "r1" }, { id: "r2" }, { id: "r3" }];
+  assert.equal(nextRouteId([], "r1", 1), null);
+  assert.equal(nextRouteId(routes, "r1", 1), "r2");
+  assert.equal(nextRouteId(routes, "r3", 1), "r3");
+  assert.equal(nextRouteId(routes, "r2", -1), "r1");
+  assert.equal(nextRouteId(routes, "r1", -1), "r1");
+  assert.equal(nextRouteId(routes, null, 1), "r1");
+  assert.equal(nextRouteId(routes, null, -1), "r3");
 });

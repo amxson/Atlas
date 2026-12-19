@@ -12,6 +12,7 @@ import {
   findStepIndexForSelection,
   formatMatchBadge,
   groupRoutesByTagOrPrefix,
+  nextRouteId,
   parseHashState,
   recordRecentRepo,
 } from "./navigation.js";
@@ -125,6 +126,7 @@ const state = {
   currentLocation: "",
   currentGithubUrl: "",
   overviewCache: new Map(),
+  visibleRoutes: [],
   mobileTab: "routes",
 };
 
@@ -491,6 +493,7 @@ function renderRoutesList() {
         method: state.methodFilter,
       });
 
+  state.visibleRoutes = filtered;
   els.routesCount.textContent = String(filtered.length);
   els.tabRoutesCount.textContent = String(filtered.length);
   els.routeList.innerHTML = "";
@@ -1398,6 +1401,22 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "v" && state.routeDetail) {
     e.preventDefault();
     toggleOrientation();
+    return;
+  }
+
+  if (e.key === "o" && state.analysis) {
+    e.preventDefault();
+    setOverviewOpen(els.overviewModal.hidden);
+    return;
+  }
+
+  if ((e.key === "j" || e.key === "k") && state.visibleRoutes.length > 0) {
+    const delta = e.key === "j" ? 1 : -1;
+    const nextId = nextRouteId(state.visibleRoutes, state.selectedRouteId, delta);
+    if (nextId && nextId !== state.selectedRouteId) {
+      e.preventDefault();
+      selectRoute(nextId);
+    }
     return;
   }
 

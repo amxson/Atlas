@@ -197,3 +197,22 @@ export function recordRecentRepo(existing, url, maxItems = 5) {
   }
   return next.slice(0, maxItems);
 }
+
+/**
+ * Step forward or backward across a visible route list, clamped to bounds.
+ * @param {Array<{ id: string }>} routes
+ * @param {string|null} currentId
+ * @param {number} delta
+ * @returns {string|null}
+ */
+export function nextRouteId(routes, currentId, delta) {
+  if (!Array.isArray(routes) || routes.length === 0) {
+    return null;
+  }
+  const idx = routes.findIndex((r) => r.id === currentId);
+  if (idx < 0) {
+    return delta >= 0 ? routes[0].id : routes[routes.length - 1].id;
+  }
+  const targetIdx = Math.max(0, Math.min(routes.length - 1, idx + delta));
+  return routes[targetIdx].id;
+}
