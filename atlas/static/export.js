@@ -140,3 +140,61 @@ export function serializeStandaloneSvg(
   const bgEl = '<rect width="100%" height="100%" fill="#f8f5ef" />';
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg${attrs}>${titleEl}${styleEl}${bgEl}${inner}</svg>`;
 }
+
+/**
+ * Format a RouteDetail payload as a shareable Markdown report with a Mermaid diagram.
+ * @param {object} detail
+ * @returns {string}
+ */
+export function routeDetailToMarkdown(detail) {
+  const route = detail?.route || {};
+  const graph = detail?.graph || { nodes: [], edges: [] };
+  const params = Array.isArray(detail?.params) ? detail.params : [];
+  const lesson = Array.isArray(detail?.lesson) ? detail.lesson : [];
+
+  const title = route.method && route.path ? `${route.method} ${route.path}` : "Route Report";
+  const lines = [`## ${title}`, ""];
+
+  if (route.file) {
+    lines.push(`- **Handler:** \`${route.handler_name || "unknown"}\` (\`${route.file}:${route.decorator_line || route.line || 1}\`)`);
+  }
+  if (Array.isArray(route.tags) && route.tags.length > 0) {
+    lines.push(`- **Tags:** ${route.tags.join(", ")}`);
+  }
+  if (route.status_code) {
+    lines.push(`- **Status:** \`${route.status_code}\``);
+  }
+  if (route.response_model) {
+    lines.push(`- **Response model:** \`${route.response_model}\``);
+  }
+  if (route.is_async) {
+    lines.push("- **Async:** yes");
+  }
+  if (route.deprecated) {
+    lines.push("- **Deprecated:** yes");
+  }
+  if (route.summary) {
+    lines.push(`- **Summary:** ${route.summary}`);
+  }
+
+  if (params.length > 0) {
+    lines.push("", "### Parameters", "");
+    for (const p of params) {
+      const ann = p.annotation ? `: \`${p.annotation}\`` : "";
+      const def = p.default ? ` = \`${p.default}\`` : "";
+      lines.push(`- \`${p.name}\`${ann}${def} (${p.source})`);
+    }
+  }
+
+  lines.push("", "### Call Graph", "", "```mermaid", graphToMermaid(route, graph), "```");
+
+  if (lesson.length > 0) {
+    lines.push("", "### Walkthrough", "");
+    for (const step of lesson) {
+      const loc = step.file ? ` (\`${step.file}:${step.line || 1}\`)` : "";
+      lines.push(`${step.index}. **${step.title}**${loc} — ${step.summary}`);
+    }
+  }
+
+  return lines.join("\n");
+}

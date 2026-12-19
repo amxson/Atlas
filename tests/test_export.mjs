@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   graphToMermaid,
   routeDetailToJson,
+  routeDetailToMarkdown,
   serializeStandaloneSvg,
 } from "../atlas/static/export.js";
 
@@ -71,4 +72,38 @@ test("serializeStandaloneSvg embeds styles, backdrop, title, and XML header", ()
   assert.ok(doc.includes("<style>"));
   assert.ok(doc.includes('fill="#f8f5ef"'));
   assert.ok(doc.includes('<g class="nodes-layer"></g></svg>'));
+});
+
+test("routeDetailToMarkdown formats metadata, params, mermaid, and steps", () => {
+  const md = routeDetailToMarkdown({
+    route: {
+      method: "GET",
+      path: "/books/{id}",
+      handler_name: "get_book",
+      file: "app/books.py",
+      decorator_line: 10,
+      tags: ["books"],
+      status_code: "200",
+      is_async: true,
+      deprecated: true,
+      summary: "Load one book",
+    },
+    params: [
+      { name: "id", annotation: "int", source: "path" },
+      { name: "db", annotation: "Session", source: "depends" },
+    ],
+    graph: {
+      nodes: [{ id: "node:1", label: "GET /books/{id}", kind: "route", resolved: true }],
+      edges: [],
+    },
+    lesson: [
+      { index: 1, title: "Enter GET /books/{id}", file: "app/books.py", line: 10, summary: "Starts here." },
+    ],
+  });
+
+  assert.ok(md.includes("## GET /books/{id}"));
+  assert.ok(md.includes("**Deprecated:** yes"));
+  assert.ok(md.includes("`id`: `int` (path)"));
+  assert.ok(md.includes("```mermaid"));
+  assert.ok(md.includes("1. **Enter GET /books/{id}**"));
 });

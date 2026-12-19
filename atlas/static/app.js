@@ -3,6 +3,7 @@ import { filterGraphByMode } from "./layout.js";
 import {
   graphToMermaid,
   routeDetailToJson,
+  routeDetailToMarkdown,
   serializeStandaloneSvg,
 } from "./export.js";
 import {
@@ -75,6 +76,7 @@ const els = {
   exportMermaidBtn: document.getElementById("export-mermaid-btn"),
   exportSvgBtn: document.getElementById("export-svg-btn"),
   exportJsonBtn: document.getElementById("export-json-btn"),
+  exportMdBtn: document.getElementById("export-md-btn"),
   graphFilterBar: document.getElementById("graph-filter-bar"),
   graphTruncatedNote: document.getElementById("graph-truncated-note"),
   graphWrap: document.getElementById("graph-svg-wrap"),
@@ -1140,6 +1142,13 @@ els.exportJsonBtn.addEventListener("click", () => {
   const slug = routeExportSlug(state.routeDetail.route);
   downloadTextFile(`atlas_${slug || "route"}.json`, jsonText, "application/json");
 });
+if (els.exportMdBtn) {
+  els.exportMdBtn.addEventListener("click", () => {
+    if (!state.routeDetail) return;
+    const md = routeDetailToMarkdown(state.routeDetail);
+    copyTextWithFeedback(els.exportMdBtn, md, "MD");
+  });
+}
 
 window.addEventListener("resize", () => {
   if (!state.userPinnedOrientation) {
