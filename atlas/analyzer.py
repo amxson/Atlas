@@ -249,6 +249,43 @@ def _is_pure_literal_receiver(expr: ast.expr) -> bool:
     return False
 
 
+def _is_none_expr(expr: ast.expr) -> bool:
+    return isinstance(expr, ast.Constant) and expr.value is None
+
+
+def _unwrap_optional_annotation(expr: ast.expr) -> ast.expr:
+    """Unwrap `Optional[T]`, `Union[T, None]`, and `T | None` to `T`."""
+    cur = expr
+    for _ in range(4):
+        if isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.BitOr):
+            parts: list[ast.expr] = []
+            stack: list[ast.expr] = [cur]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+                    stack.append(node.right)
+                    stack.append(node.left)
+                elif not _is_none_expr(node):
+                    parts.append(node)
+            if len(parts) == 1:
+                cur = parts[0]
+                continue
+            return cur
+        if isinstance(cur, ast.Subscript):
+            base = _dotted_name(cur.value)
+            leaf = base.split(".")[-1] if base else ""
+            if leaf == "Optional":
+                cur = cur.slice
+                continue
+            if leaf == "Union" and isinstance(cur.slice, ast.Tuple):
+                non_none = [e for e in cur.slice.elts if not _is_none_expr(e)]
+                if len(non_none) == 1:
+                    cur = non_none[0]
+                    continue
+        return cur
+    return cur
+
+
 def _expr_label(expr: ast.expr) -> str:
     dotted = _dotted_name(expr)
     if dotted:
@@ -603,7 +640,9 @@ class RepositoryAnalyzer:
                     if str_val is not None:
                         mod.string_consts[target.id] = str_val
                     self._record_var_type(target.id, stmt.value, mod.instance_types)
-                    if self._is_annotated_expr(stmt.value, mod):
+                    if self._is_annotated_expr(stmt.value, mod) or isinstance(
+                        stmt.value, ast.Name
+                    ):
                         mod.annotated_aliases[target.id] = stmt.value
                     self._check_app_or_router_assign(mod, target.id, stmt.value, stmt.lineno)
             elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
@@ -615,18 +654,25 @@ class RepositoryAnalyzer:
                     if str_val is not None:
                         mod.string_consts[stmt.target.id] = str_val
                     self._record_var_type(stmt.target.id, stmt.value, mod.instance_types)
-                    if self._is_annotated_expr(stmt.value, mod):
+                    if self._is_annotated_expr(stmt.value, mod) or isinstance(
+                        stmt.value, ast.Name
+                    ):
                         mod.annotated_aliases[stmt.target.id] = stmt.value
                     self._check_app_or_router_assign(
                         mod, stmt.target.id, stmt.value, stmt.lineno
                     )
             elif hasattr(ast, "TypeAlias") and isinstance(stmt, ast.TypeAlias):
-                if isinstance(stmt.name, ast.Name) and self._is_annotated_expr(
-                    stmt.value, mod
+                if isinstance(stmt.name, ast.Name) and (
+                    self._is_annotated_expr(stmt.value, mod)
+                    or isinstance(stmt.value, ast.Name)
                 ):
                     mod.annotated_aliases[stmt.name.id] = stmt.value
             elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                ret_ann = _dotted_name(stmt.returns) if stmt.returns else None
+                ret_ann = (
+                    _dotted_name(_unwrap_optional_annotation(stmt.returns))
+                    if stmt.returns
+                    else None
+                )
                 fn = FunctionRecord(
                     qualname=f"{mod.module}.{stmt.name}",
                     name=stmt.name,
@@ -673,7 +719,11 @@ class RepositoryAnalyzer:
                         if val is not None:
                             cls.class_str_attrs[item.target.id] = val
                     elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        ret_ann = _dotted_name(item.returns) if item.returns else None
+                        ret_ann = (
+                            _dotted_name(_unwrap_optional_annotation(item.returns))
+                            if item.returns
+                            else None
+                        )
                         mrec = FunctionRecord(
                             qualname=f"{cls.qualname}.{item.name}",
                             name=item.name,
@@ -724,7 +774,11 @@ class RepositoryAnalyzer:
         local_funcs: dict[str, FunctionRecord] = {}
         for stmt in fn_node.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                ret_ann = _dotted_name(stmt.returns) if stmt.returns else None
+                ret_ann = (
+                    _dotted_name(_unwrap_optional_annotation(stmt.returns))
+                    if stmt.returns
+                    else None
+                )
                 nested_fn = FunctionRecord(
                     qualname=f"{parent_fn.qualname}.{stmt.name}",
                     name=stmt.name,
@@ -1696,18 +1750,27 @@ class RepositoryAnalyzer:
     ) -> tuple[ModuleIndex, ast.expr] | None:
         if depth > 4:
             return None
+        expr = _unwrap_optional_annotation(expr)
         if self._is_annotated_expr(expr, mod):
             return (mod, expr)
         if isinstance(expr, ast.Name):
             if expr.id in mod.annotated_aliases:
-                return (mod, mod.annotated_aliases[expr.id])
+                target_expr = mod.annotated_aliases[expr.id]
+                if self._is_annotated_expr(target_expr, mod):
+                    return (mod, target_expr)
+                return self._resolve_annotated_alias(mod, target_expr, depth + 1)
             if expr.id in mod.imports:
                 target = self._follow_reexport(mod.imports[expr.id])
                 if "." in target:
                     t_mod_name, t_attr = target.rsplit(".", 1)
                     t_mod = self.modules_by_name.get(t_mod_name)
                     if t_mod and t_attr in t_mod.annotated_aliases:
-                        return (t_mod, t_mod.annotated_aliases[t_attr])
+                        target_expr = t_mod.annotated_aliases[t_attr]
+                        if self._is_annotated_expr(target_expr, t_mod):
+                            return (t_mod, target_expr)
+                        return self._resolve_annotated_alias(
+                            t_mod, target_expr, depth + 1
+                        )
         return None
 
     def _extract_param_dependencies(
@@ -1822,10 +1885,10 @@ class RepositoryAnalyzer:
 
         for arg, default in param_pairs:
             if arg.annotation is not None:
-                ann = arg.annotation
+                ann = _unwrap_optional_annotation(arg.annotation)
                 if self._is_annotated_expr(ann, mod) and isinstance(ann, ast.Subscript):
                     if isinstance(ann.slice, ast.Tuple) and ann.slice.elts:
-                        ann = ann.slice.elts[0]
+                        ann = _unwrap_optional_annotation(ann.slice.elts[0])
                 dotted = _dotted_name(ann)
                 if dotted:
                     sym, _ = self._resolve_dotted_in_module(mod, dotted)

@@ -957,6 +957,56 @@ def ok():
     assert ("exception_handler", "fallback_error", "ValueError") in hooks
 
 
+def test_unwraps_optional_and_union_param_types_and_nested_annotated():
+    files = {
+        "deps.py": """
+from typing import Annotated, Optional, Union
+from fastapi import Depends
+
+
+class UserService:
+    def load_profile(self):
+        return query_profile()
+
+
+def query_profile():
+    return {"ok": True}
+
+
+def get_user_service() -> Optional[UserService]:
+    return UserService()
+
+
+BaseSvcDep = Annotated[UserService | None, Depends(get_user_service)]
+SvcDep = BaseSvcDep
+""",
+        "main.py": """
+from typing import Optional, Union
+from fastapi import FastAPI
+from deps import SvcDep, UserService
+
+app = FastAPI()
+
+
+@app.get("/me")
+def read_me(
+    svc: SvcDep,
+    backup: Union[UserService, None] = None,
+    alt: UserService | None = None,
+):
+    return svc.load_profile(), backup.load_profile(), alt.load_profile()
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("opt-union-id")
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    labels = {n.label for n in graph.nodes}
+    assert "get_user_service" in labels
+    assert "UserService.load_profile" in labels
+    assert "query_profile" in labels
+
+
+
 
 
 
