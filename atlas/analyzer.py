@@ -8,6 +8,7 @@ from collections import deque
 from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
+import re
 from typing import Iterable
 
 from atlas.models import (
@@ -18,6 +19,7 @@ from atlas.models import (
     GraphNode,
     RepoMetadata,
     RouteGraph,
+    RouteParam,
     RouteSummary,
     SourceLine,
     SourceSnippet,
@@ -2138,6 +2140,83 @@ class RepositoryAnalyzer:
             return None, None, dotted, True
 
         return None, f"Unresolved attribute call: {dotted}", dotted, False
+
+    def extract_route_params(self, route_id: str) -> list[RouteParam]:
+        """Classify a route handler's signature parameters as path, depends, or input."""
+        entry = self.routes_by_id.get(route_id)
+        if entry is None:
+            return []
+        handler = entry.handler
+        mod = self.modules_by_name.get(handler.module)
+        path_names = set(
+            re.findall(
+                r"\{([A-Za-z_][A-Za-z0-9_]*)(?::[^}]*)?\}",
+                entry.summary.path,
+            )
+        )
+        args = handler.node.args
+        pos_args = [*args.posonlyargs, *args.args]
+        pos_defaults = [None] * (len(pos_args) - len(args.defaults)) + list(
+            args.defaults
+        )
+        pairs: list[tuple[ast.arg, ast.expr | None]] = [
+            *zip(pos_args, pos_defaults),
+            *zip(args.kwonlyargs, args.kw_defaults),
+        ]
+
+        params: list[RouteParam] = []
+        for arg, default in pairs:
+            is_dep = False
+            if mod is not None and default is not None:
+                if _is_depends_call(default, mod) is not None:
+                    is_dep = True
+            if not is_dep and mod is not None and arg.annotation is not None:
+                resolved_ann = self._resolve_annotated_alias(mod, arg.annotation)
+                if resolved_ann is not None:
+                    ann_mod, ann_expr = resolved_ann
+                    if isinstance(ann_expr, ast.Subscript) and isinstance(
+                        ann_expr.slice, ast.Tuple
+                    ):
+                        if any(
+                            _is_depends_call(meta, ann_mod) is not None
+                            for meta in ann_expr.slice.elts[1:]
+                        ):
+                            is_dep = True
+
+            if is_dep:
+                source = "depends"
+            elif arg.arg in path_names:
+                source = "path"
+            else:
+                source = "body_or_query"
+
+            ann_text: str | None = None
+            if arg.annotation is not None:
+                try:
+                    raw_ann = ast.unparse(arg.annotation).strip()
+                    ann_text = raw_ann if len(raw_ann) <= 64 else raw_ann[:61] + "..."
+                except Exception:
+                    ann_text = None
+
+            default_text: str | None = None
+            if default is not None:
+                try:
+                    raw_def = ast.unparse(default).strip()
+                    default_text = (
+                        raw_def if len(raw_def) <= 48 else raw_def[:45] + "..."
+                    )
+                except Exception:
+                    default_text = None
+
+            params.append(
+                RouteParam(
+                    name=arg.arg,
+                    annotation=ann_text,
+                    source=source,  # type: ignore[arg-type]
+                    default=default_text,
+                )
+            )
+        return params
 
     def build_route_graph(
         self, route_id: str, max_depth: int = 4, max_nodes: int = 28

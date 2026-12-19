@@ -126,12 +126,22 @@ class LessonStep(BaseModel):
     unresolved_reason: str | None = None
 
 
+class RouteParam(BaseModel):
+    """Parameter extracted from a FastAPI route handler signature."""
+
+    name: str
+    annotation: str | None = None
+    source: Literal["path", "depends", "body_or_query"]
+    default: str | None = None
+
+
 class RouteDetail(BaseModel):
     """Full payload returned when a user selects a route."""
 
     route: RouteSummary
     graph: RouteGraph
     lesson: list[LessonStep]
+    params: list[RouteParam] = Field(default_factory=list)
 
 
 class AppHook(BaseModel):

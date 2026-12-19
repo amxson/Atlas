@@ -81,6 +81,10 @@ def test_analyze_and_route_detail_flow():
     assert len(detail["graph"]["edges"]) >= 5
     assert len(detail["lesson"]) >= 5
     assert any(not n["resolved"] for n in detail["graph"]["nodes"])
+    param_sources = {p["name"]: p["source"] for p in detail["params"]}
+    assert param_sources["book_id"] == "path"
+    assert param_sources["db"] == "depends"
+    assert param_sources["key"] == "depends"
 
 
 def test_api_error_responses():

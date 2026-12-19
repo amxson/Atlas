@@ -1006,6 +1006,48 @@ def read_me(
     assert "query_profile" in labels
 
 
+def test_extracts_route_params_by_source():
+    files = {
+        "main.py": """
+from typing import Annotated
+from fastapi import Depends, FastAPI
+
+app = FastAPI()
+
+
+def get_db():
+    return object()
+
+
+DbDep = Annotated[object, Depends(get_db)]
+
+
+@app.put("/orgs/{org_id}/items/{item_id}")
+def update_item(
+    org_id: int,
+    item_id: str,
+    db: DbDep,
+    auth=Depends(get_db),
+    dry_run: bool = False,
+):
+    return {}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("params-id")
+    params = analyzer.extract_route_params(summary.routes[0].id)
+    by_name = {p.name: p for p in params}
+
+    assert by_name["org_id"].source == "path"
+    assert by_name["org_id"].annotation == "int"
+    assert by_name["item_id"].source == "path"
+    assert by_name["db"].source == "depends"
+    assert by_name["auth"].source == "depends"
+    assert by_name["dry_run"].source == "body_or_query"
+    assert by_name["dry_run"].default == "False"
+
+
+
 
 
 

@@ -151,7 +151,8 @@ class AnalysisService:
 
         graph = self._get_or_build_graph(cached, route_id)
         lesson = build_lesson(entry.summary, graph)
-        return RouteDetail(route=entry.summary, graph=graph, lesson=lesson)
+        params = cached.analyzer.extract_route_params(route_id)
+        return RouteDetail(route=entry.summary, graph=graph, lesson=lesson, params=params)
 
     def search_routes(self, analysis_id: str, query: str) -> RouteSearchResponse:
         cached = self._cache.get(analysis_id)
