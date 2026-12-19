@@ -13,6 +13,7 @@ from typing import Iterable
 from atlas.models import (
     AnalysisStats,
     AnalysisSummary,
+    AppHook,
     GraphEdge,
     GraphNode,
     RepoMetadata,
@@ -481,9 +482,34 @@ class RepositoryAnalyzer:
 
         self.routes: list[RouteEntry] = []
         self.routes_by_id: dict[str, RouteEntry] = {}
+        self.hooks: list[AppHook] = []
+        self._seen_hooks: set[tuple[str, str, str, int]] = set()
 
         self._index_repository()
         self._discover_routes()
+
+    def _record_hook(
+        self,
+        kind: str,
+        name: str,
+        file_path: str,
+        line: int,
+        target: str | None = None,
+    ) -> None:
+        key = (kind, name, file_path, line)
+        if key in self._seen_hooks:
+            return
+        self._seen_hooks.add(key)
+        self.hooks.append(
+            AppHook(
+                kind=kind,  # type: ignore[arg-type]
+                name=name,
+                target=target,
+                file=file_path,
+                line=line,
+                github_url=self.github_line_url(file_path, line),
+            )
+        )
 
     def github_line_url(self, file_path: str, line: int) -> str | None:
         if self.repo.source_type != "github":
@@ -675,6 +701,7 @@ class RepositoryAnalyzer:
                 self._check_include_router_call(mod, stmt.value)
                 self._check_mount_call(mod, stmt.value)
                 self._check_add_api_route_call(mod, stmt.value)
+                self._check_app_hook_call(mod, stmt.value)
 
     def _record_var_type(
         self, var_name: str, value: ast.expr, target_map: dict[str, str]
@@ -735,6 +762,7 @@ class RepositoryAnalyzer:
                 self._check_include_router_call(mod, stmt.value, scope_var_types)
                 self._check_mount_call(mod, stmt.value, scope_var_types)
                 self._check_add_api_route_call(mod, stmt.value, local_funcs)
+                self._check_app_hook_call(mod, stmt.value)
 
     def _is_annotated_expr(self, expr: ast.expr, mod: ModuleIndex) -> bool:
         if not isinstance(expr, ast.Subscript):
@@ -772,6 +800,15 @@ class RepositoryAnalyzer:
             for kw in value.keywords:
                 if kw.arg == "dependencies":
                     deps.extend(_extract_depends_from_list(kw.value, mod))
+                elif kw.arg == "lifespan" and not (
+                    isinstance(kw.value, ast.Constant) and kw.value.value is None
+                ):
+                    self._record_hook(
+                        "lifespan",
+                        _expr_label(kw.value),
+                        mod.file,
+                        getattr(kw.value, "lineno", line),
+                    )
             if deps:
                 mod.app_deps[var_name] = deps
             return
@@ -962,6 +999,54 @@ class RepositoryAnalyzer:
             )
         )
 
+    def _check_app_hook_call(self, mod: ModuleIndex, call: ast.Call) -> None:
+        if not isinstance(call.func, ast.Attribute):
+            return
+        attr = call.func.attr
+        if attr not in ("add_middleware", "add_exception_handler"):
+            return
+        target_var = _dotted_name(call.func.value)
+        if not target_var:
+            return
+        is_known_target = (
+            target_var in mod.fastapi_vars
+            or any("fastapi" in imp for imp in mod.imports.values())
+        )
+        if not is_known_target:
+            return
+
+        if attr == "add_middleware":
+            mw_expr = call.args[0] if call.args else None
+            if mw_expr is None:
+                for kw in call.keywords:
+                    if kw.arg == "middleware_class":
+                        mw_expr = kw.value
+                        break
+            if mw_expr is not None:
+                self._record_hook(
+                    "middleware",
+                    _expr_label(mw_expr),
+                    mod.file,
+                    call.lineno,
+                )
+            return
+
+        exc_expr = call.args[0] if len(call.args) >= 1 else None
+        handler_expr = call.args[1] if len(call.args) >= 2 else None
+        for kw in call.keywords:
+            if kw.arg == "exc_class_or_status_code" and exc_expr is None:
+                exc_expr = kw.value
+            elif kw.arg == "handler" and handler_expr is None:
+                handler_expr = kw.value
+        if handler_expr is not None:
+            self._record_hook(
+                "exception_handler",
+                _expr_label(handler_expr),
+                mod.file,
+                call.lineno,
+                target=_expr_label(exc_expr) if exc_expr is not None else None,
+            )
+
     def _format_response_model(self, expr: ast.expr) -> str | None:
         try:
             text = ast.unparse(expr).strip()
@@ -993,6 +1078,46 @@ class RepositoryAnalyzer:
             if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
                 continue
             attr = dec.func.attr
+            if attr in ("middleware", "exception_handler"):
+                target_var = _dotted_name(dec.func.value)
+                if target_var and (
+                    target_var in mod.fastapi_vars
+                    or any("fastapi" in imp for imp in mod.imports.values())
+                ):
+                    if attr == "middleware":
+                        mw_type_expr = dec.args[0] if dec.args else None
+                        if mw_type_expr is None:
+                            for kw in dec.keywords:
+                                if kw.arg == "middleware_type":
+                                    mw_type_expr = kw.value
+                                    break
+                        mw_target = (
+                            _eval_str_expr(mw_type_expr, mod.string_consts)
+                            if mw_type_expr is not None
+                            else None
+                        )
+                        self._record_hook(
+                            "middleware",
+                            fn.name,
+                            mod.file,
+                            dec.lineno,
+                            target=mw_target,
+                        )
+                    else:
+                        exc_expr = dec.args[0] if dec.args else None
+                        if exc_expr is None:
+                            for kw in dec.keywords:
+                                if kw.arg == "exc_class_or_status_code":
+                                    exc_expr = kw.value
+                                    break
+                        self._record_hook(
+                            "exception_handler",
+                            fn.name,
+                            mod.file,
+                            dec.lineno,
+                            target=_expr_label(exc_expr) if exc_expr is not None else None,
+                        )
+                continue
             if attr not in HTTP_DECORATOR_METHODS and attr != "api_route":
                 continue
             target_var = _dotted_name(dec.func.value)
@@ -1476,6 +1601,7 @@ class RepositoryAnalyzer:
                 r.summary.decorator_line,
             )
         )
+        self.hooks.sort(key=lambda h: (h.kind, h.file, h.line, h.name))
 
     def build_summary(self, analysis_id: str, truncated_files: bool = False) -> AnalysisSummary:
         return AnalysisSummary(
@@ -1489,6 +1615,7 @@ class RepositoryAnalyzer:
                 truncated_files=truncated_files,
             ),
             warnings=self.warnings,
+            hooks=self.hooks,
             routes=[entry.summary for entry in self.routes],
         )
 

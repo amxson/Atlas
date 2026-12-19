@@ -134,6 +134,17 @@ class RouteDetail(BaseModel):
     lesson: list[LessonStep]
 
 
+class AppHook(BaseModel):
+    """App-level middleware, exception handler, or lifespan hook."""
+
+    kind: Literal["middleware", "exception_handler", "lifespan"]
+    name: str
+    target: str | None = None
+    file: str
+    line: int
+    github_url: str | None = None
+
+
 class AnalysisSummary(BaseModel):
     """Top-level analysis response listing detected FastAPI routes."""
 
@@ -141,6 +152,7 @@ class AnalysisSummary(BaseModel):
     repo: RepoMetadata
     stats: AnalysisStats
     warnings: list[str] = Field(default_factory=list)
+    hooks: list[AppHook] = Field(default_factory=list)
     routes: list[RouteSummary]
 
 

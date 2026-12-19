@@ -908,6 +908,56 @@ app.add_api_route(
     assert by_path["/legacy-queue"].deprecated is True
 
 
+def test_detects_middleware_exception_handlers_and_lifespan():
+    files = {
+        "main.py": """
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"])
+
+
+@app.middleware("http")
+async def add_timing(request, call_next):
+    return await call_next(request)
+
+
+@app.exception_handler(HTTPException)
+async def http_error_handler(request, exc):
+    return {}
+
+
+def fallback_error(request, exc):
+    return {}
+
+
+app.add_exception_handler(ValueError, fallback_error)
+
+
+@app.get("/ok")
+def ok():
+    return {"ok": True}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("hooks-id")
+    hooks = {(h.kind, h.name, h.target) for h in summary.hooks}
+    assert ("lifespan", "lifespan", None) in hooks
+    assert ("middleware", "CORSMiddleware", None) in hooks
+    assert ("middleware", "add_timing", "http") in hooks
+    assert ("exception_handler", "http_error_handler", "HTTPException") in hooks
+    assert ("exception_handler", "fallback_error", "ValueError") in hooks
+
+
+
 
 
 
