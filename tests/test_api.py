@@ -220,5 +220,28 @@ def test_repo_overview_endpoint():
     assert missing.status_code == 404
 
 
+def test_cli_overview_and_export_json(capsys):
+    import json
+    from atlas.__main__ import main
+
+    with pytest.raises(SystemExit) as missing_exc:
+        main(["--overview"])
+    assert missing_exc.value.code == 2
+
+    main(["--dir", str(FIXTURE_DIR), "--overview"])
+    overview_out = capsys.readouterr().out
+    assert "Routes: 7" in overview_out
+    assert "Shared dependencies:" in overview_out
+    assert "get_db" in overview_out
+
+    main(["--dir", str(FIXTURE_DIR), "--export-json", "/api/v1/books/{book_id}"])
+    json_out = capsys.readouterr().out
+    parsed = json.loads(json_out)
+    assert parsed["route"]["path"] == "/api/v1/books/{book_id}"
+    assert parsed["params"]
+    assert parsed["graph"]["nodes"]
+
+
+
 
 

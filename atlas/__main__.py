@@ -48,14 +48,47 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="QUERY",
         help="Print a Mermaid flowchart for the first route in --dir matching QUERY and exit.",
     )
+    parser.add_argument(
+        "--export-json",
+        type=str,
+        default=None,
+        metavar="QUERY",
+        help="Print formatted RouteDetail JSON for the first route in --dir matching QUERY and exit.",
+    )
+    parser.add_argument(
+        "--overview",
+        action="store_true",
+        help="Print route counts, static coverage, hooks, and shared dependencies for --dir and exit.",
+    )
     return parser
+
+
+def _find_matching_route(routes, raw_query: str):
+    query = (raw_query or "").strip().lower()
+    match = next(
+        (r for r in routes if query in f"{r.method} {r.path}".lower()),
+        None,
+    )
+    if match is None:
+        print(
+            f"Error: no route matching '{raw_query}' found.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    return match
 
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
-    if (args.list_routes or args.export_mermaid is not None) and args.dir is None:
+    headless = (
+        args.list_routes
+        or args.overview
+        or args.export_mermaid is not None
+        or args.export_json is not None
+    )
+    if headless and args.dir is None:
         print(
-            "Error: --dir is required with --list-routes or --export-mermaid.",
+            "Error: --dir is required with --list-routes, --overview, --export-mermaid, or --export-json.",
             file=sys.stderr,
         )
         raise SystemExit(2)
@@ -68,9 +101,7 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(2)
         local_dir = resolved
 
-    if local_dir is not None and (
-        args.list_routes or args.export_mermaid is not None
-    ):
+    if local_dir is not None and headless:
         svc = AnalysisService()
         summary = svc.analyze_local_directory(local_dir)
         if args.list_routes:
@@ -80,21 +111,29 @@ def main(argv: list[str] | None = None) -> None:
                 )
             return
 
-        query = (args.export_mermaid or "").strip().lower()
-        match = next(
-            (
-                r
-                for r in summary.routes
-                if query in f"{r.method} {r.path}".lower()
-            ),
-            None,
-        )
-        if match is None:
-            print(
-                f"Error: no route matching '{args.export_mermaid}' found.",
-                file=sys.stderr,
+        if args.overview:
+            overview = svc.get_overview(summary.analysis_id)
+            methods_str = ", ".join(
+                f"{m}:{c}" for m, c in overview.method_counts.items()
             )
-            raise SystemExit(1)
+            print(f"Routes: {overview.total_routes} ({methods_str})")
+            print(
+                f"Nodes: {overview.total_resolved_nodes} resolved, {overview.total_unresolved_nodes} unresolved"
+            )
+            print(f"Hooks: {overview.hooks_count}")
+            if overview.top_dependencies:
+                print("Shared dependencies:")
+                for dep in overview.top_dependencies:
+                    print(f"  - {dep.name} ({dep.route_count} routes)")
+            return
+
+        if args.export_json is not None:
+            match = _find_matching_route(summary.routes, args.export_json)
+            detail = svc.get_route_detail(summary.analysis_id, match.id)
+            print(detail.model_dump_json(indent=2))
+            return
+
+        match = _find_matching_route(summary.routes, args.export_mermaid or "")
         detail = svc.get_route_detail(summary.analysis_id, match.id)
         print(graph_to_mermaid(detail.route, detail.graph))
         return
