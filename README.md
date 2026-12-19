@@ -6,11 +6,12 @@ Atlas is a local web tool for reading FastAPI codebases without running them. Pa
 
 - Downloads a public GitHub repository archive strictly in memory (up to 15 MB zip, 250 Python files, 2.5 MB of source text), or scans a local directory passed with `--dir`.
 - Parses Python source files as text using Python's standard `ast` module. Nothing from the target repository is imported or executed.
-- Discovers FastAPI routes from literal `@app.<method>` and `@router.<method>` decorators, `@router.api_route(...)`, `@app.websocket` / `@router.websocket` (`WS`), imperative `add_api_route(...)` calls, `app.mount(...)` sub-applications, and chained `include_router(...)` prefixes (including imported constants and static `Settings` class defaults).
-- Extracts route metadata (`response_model`, `status_code`, `tags`, and `async` handler flags) and displays resolved vs. unresolved counts alongside the prefix chain.
-- Traces `Depends(...)` / `Security(...)` injections (including app-level `FastAPI(dependencies=[...])`, `Annotated[..., Depends(...)]`, dependency factories, callable dependency classes, and `yield` cleanup dependencies), `BackgroundTasks.add_task(...)` callbacks, direct/module calls, and class methods (including inherited base-class methods on `self`, `cls`, or typed instances) up to 4 hops deep (capped at 28 nodes).
-- Builds a clickable SVG graph (with `ASYNC` / `YIELD` badges, connected neighborhood highlighting, and `All` / `Resolved` / `Unresolved` filtering) paired with a step-by-step walkthrough featuring **Call site** / **Definition** snippet tabs, `Copy file:line` / `Copy link` buttons, and `#L` links back to GitHub.
-- Supports filtering routes by HTTP method, grouping by tag or prefix, searching inside called functions and dependencies (`Calls` toggle backed by `/api/analyses/{id}/search`), recent repository history, keyboard shortcuts (`←` / `→`, `f` Fit, `v` orientation, `/`, `Esc`, `?`), URL hash state (`#repo=...&route=...&step=...`), and exporting the active route graph as `Mermaid`, standalone `SVG`, or `JSON`.
+- Discovers FastAPI routes from literal and static f-string `@app.<method>` and `@router.<method>` decorators (for example `f"{API_PREFIX}/books"`), `@router.api_route(...)`, `@app.websocket` / `@router.websocket` (`WS`), imperative `add_api_route(...)` calls, `app.mount(...)` sub-applications, and chained `include_router(...)` prefixes backed by imported constants or static `Settings` class defaults.
+- Detects app-level FastAPI middleware, exception handlers, and lifespan hooks (listed in a collapsible hooks drawer in the repo bar), plus route metadata (`summary`, `deprecated`, `response_model`, `status_code`, `tags`, and `async` handler flags) shown as `DEPRECATED` badges, summary chips, and resolved vs. unresolved counts alongside the prefix chain.
+- Traces `Depends(...)` / `Security(...)` injections (including app-level `FastAPI(dependencies=[...])`, `Annotated[..., Depends(...)]` and nested `Annotated` aliases, `Optional` / `Union` / `| None` type annotations, dependency factories, callable dependency classes, and `yield` cleanup dependencies), `BackgroundTasks.add_task(...)` callbacks, direct/module calls, and class methods (including inherited base-class methods on `self`, `cls`, or typed instances) up to 4 hops deep (capped at 28 nodes).
+- Shows a route parameter strip summarizing `path`, `depends`, and `body_or_query` parameters above a clickable SVG graph (with `ASYNC` / `YIELD` badges, connected neighborhood highlighting, clicking empty canvas to clear dimming, `100%` zoom reset, double-click `Fit`, and `All` / `Resolved` / `Unresolved` filtering) paired with a step-by-step walkthrough featuring **Call site** / **Definition** snippet tabs, `Copy file:line` / `Copy link` buttons, and `#L` links back to GitHub.
+- Includes a Repository Overview modal (backed by `/api/analyses/{id}/overview`) with method counts, a resolution coverage bar, app hooks, and clickable shared dependencies that jump straight into deep `Calls` search.
+- Supports filtering routes by HTTP method, grouping by tag or prefix, searching inside called functions and dependencies (`Calls` toggle backed by `/api/analyses/{id}/search`), recent repository history, keyboard shortcuts (`←` / `→`, `j` / `k` routes, `o` overview, `f` Fit, `v` orientation, `/`, `Esc`, `?`), URL hash state (`#repo=...&route=...&step=...`), and exporting the active route graph as `Mermaid`, standalone `SVG`, `JSON`, or a copied Markdown (`MD`) report.
 - Marks external imports, unannotated object methods, and chained or dynamic calls clearly as **Unresolved** instead of guessing.
 
 ## How to run it
@@ -37,12 +38,14 @@ python3 -m venv .venv
 .venv/bin/python -m atlas
 ```
 
-Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. You can pass `--dir <path>` to inspect a local FastAPI project directly on startup, set `--host` / `--port` (or `ATLAS_HOST` and `ATLAS_PORT`), or print route data headlessly with `--list-routes` / `--export-mermaid`:
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. You can pass `--dir <path>` to inspect a local FastAPI project directly on startup, set `--host` / `--port` (or `ATLAS_HOST` and `ATLAS_PORT`), or inspect data headlessly with `--list-routes`, `--overview`, `--export-mermaid`, and `--export-json`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m atlas --dir ..\my-fastapi-app --port 8080
 .\.venv\Scripts\python.exe -m atlas --dir tests/fixtures/bookstore_api --list-routes
+.\.venv\Scripts\python.exe -m atlas --dir tests/fixtures/bookstore_api --overview
 .\.venv\Scripts\python.exe -m atlas --dir tests/fixtures/bookstore_api --export-mermaid "/api/v1/books/{book_id}"
+.\.venv\Scripts\python.exe -m atlas --dir tests/fixtures/bookstore_api --export-json "/api/v1/books/{book_id}"
 ```
 
 To run the test suites (also checked by `.github/workflows/ci.yml`):
@@ -65,7 +68,7 @@ node --test tests/test_layout.mjs tests/test_navigation.mjs tests/test_export.mj
 
 Because Atlas reads static Python ASTs without executing code, it currently skips or leaves unlinked:
 
-- **Dynamic or non-literal route paths and prefixes**, such as `f"/{DYNAMIC}"` or runtime/env-loaded settings without static defaults in `Settings`. (Dynamic paths are skipped with a warning; unresolved runtime prefixes fall back to the literal segments around them.)
+- **Non-static or runtime route paths and prefixes**: static f-strings backed by module constants or `Settings` defaults are evaluated, while runtime expressions (like `f"/{DYNAMIC}"`) and env-loaded settings without static defaults are skipped with a warning or fall back to the literal segments around them.
 - **Files with syntax newer than the host Python version** (for example, unparenthesized `except A, B:` from Python 3.14 when running on Python 3.13; Atlas skips the file with a warning instead of crashing).
 - **Dynamic dispatch, monkeypatched routers, and unannotated attribute calls**, such as `db.execute(...)` or chained ORM calls like `notes.select().where(...)`.
 - **Skipped directories and large repos**: `tests/`, `test/`, `migrations/`, `alembic/`, `docs/`, virtualenvs, and files over 256 KB are ignored, and repositories exceeding the archive or file caps are stopped cleanly with a notice.
