@@ -60,6 +60,7 @@ const els = {
   activeMethod: document.getElementById("active-method"),
   activePath: document.getElementById("active-path"),
   routeMetaStrip: document.getElementById("route-meta-strip"),
+  routeParamsStrip: document.getElementById("route-params-strip"),
   zoomOutBtn: document.getElementById("zoom-out-btn"),
   zoomInBtn: document.getElementById("zoom-in-btn"),
   zoomFitBtn: document.getElementById("zoom-fit-btn"),
@@ -782,6 +783,37 @@ function renderRouteMetaStrip(route, graph) {
   strip.hidden = strip.childElementCount === 0;
 }
 
+function renderRouteParamsStrip(params) {
+  const strip = els.routeParamsStrip;
+  if (!strip) return;
+  strip.innerHTML = "";
+  if (!Array.isArray(params) || params.length === 0) {
+    strip.hidden = true;
+    return;
+  }
+
+  const label = document.createElement("span");
+  label.className = "params-strip-label";
+  label.textContent = "params";
+  strip.appendChild(label);
+
+  for (const param of params) {
+    const chip = document.createElement("span");
+    const source = param.source || "body_or_query";
+    chip.className = `param-chip param-${source}`;
+    const shortText = param.annotation
+      ? `${param.name}: ${param.annotation}`
+      : param.name;
+    chip.textContent = shortText;
+    const parts = [`${param.name} (${source})`];
+    if (param.annotation) parts.push(`type: ${param.annotation}`);
+    if (param.default) parts.push(`default: ${param.default}`);
+    chip.title = parts.join(" · ");
+    strip.appendChild(chip);
+  }
+  strip.hidden = false;
+}
+
 function syncUrlHash() {
   if (!state.analysis || state.analysis.repo?.source_type !== "github" || !state.repoUrl) {
     return;
@@ -820,6 +852,7 @@ async function selectRoute(
     els.activeMethod.textContent = data.route.method;
     els.activePath.textContent = data.route.path;
     renderRouteMetaStrip(data.route, data.graph);
+    renderRouteParamsStrip(data.params);
 
     if (data.graph.truncated && data.graph.truncation_note) {
       els.graphTruncatedNote.textContent = data.graph.truncation_note;
