@@ -863,6 +863,52 @@ def skipped():
     assert any("dynamic route path" in w.lower() for w in summary.warnings)
 
 
+def test_extracts_explicit_summary_and_deprecated_flag():
+    files = {
+        "main.py": """
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.get("/old-items", summary="List legacy items", deprecated=True)
+def old_items():
+    \"\"\"Docstring fallback should be overridden.\"\"\"
+    return []
+
+
+@app.get("/new-items")
+def new_items():
+    \"\"\"List active items.\"\"\"
+    return []
+
+
+def legacy_queue():
+    return {}
+
+
+app.add_api_route(
+    "/legacy-queue",
+    legacy_queue,
+    methods=["POST"],
+    summary="Push to legacy queue",
+    deprecated=True,
+)
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("summary-dep-id")
+    by_path = {r.path: r for r in summary.routes}
+
+    assert by_path["/old-items"].summary == "List legacy items"
+    assert by_path["/old-items"].deprecated is True
+    assert by_path["/new-items"].summary == "List active items."
+    assert by_path["/new-items"].deprecated is False
+    assert by_path["/legacy-queue"].summary == "Push to legacy queue"
+    assert by_path["/legacy-queue"].deprecated is True
+
+
+
 
 
 

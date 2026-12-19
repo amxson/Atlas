@@ -150,6 +150,8 @@ class RouteDecoratorHit:
     handler: FunctionRecord
     response_model: str | None = None
     status_code: str | None = None
+    explicit_summary: str | None = None
+    deprecated: bool = False
     path_expr: ast.expr | None = None
 
 
@@ -167,6 +169,8 @@ class PendingApiRouteCall:
     local_funcs: dict[str, FunctionRecord] = field(default_factory=dict)
     response_model: str | None = None
     status_code: str | None = None
+    explicit_summary: str | None = None
+    deprecated: bool = False
 
 
 @dataclass
@@ -911,6 +915,8 @@ class RepositoryAnalyzer:
         deps: list[tuple[str, ast.expr, int]] = []
         response_model: str | None = None
         status_code: str | None = None
+        explicit_summary: str | None = None
+        deprecated = False
 
         for kw in call.keywords:
             if kw.arg == "path" and path_expr is None:
@@ -927,6 +933,10 @@ class RepositoryAnalyzer:
                 response_model = self._format_response_model(kw.value)
             elif kw.arg == "status_code":
                 status_code = self._format_status_code(kw.value)
+            elif kw.arg == "summary":
+                explicit_summary = _eval_str_expr(kw.value, mod.string_consts)
+            elif kw.arg == "deprecated":
+                deprecated = isinstance(kw.value, ast.Constant) and bool(kw.value.value)
 
         if is_websocket:
             methods = ["WS"]
@@ -947,6 +957,8 @@ class RepositoryAnalyzer:
                 local_funcs=dict(local_funcs) if local_funcs else {},
                 response_model=response_model,
                 status_code=status_code,
+                explicit_summary=explicit_summary,
+                deprecated=deprecated,
             )
         )
 
@@ -1003,6 +1015,8 @@ class RepositoryAnalyzer:
             deps: list[tuple[str, ast.expr, int]] = []
             response_model: str | None = None
             status_code: str | None = None
+            explicit_summary: str | None = None
+            deprecated = False
 
             for kw in dec.keywords:
                 if kw.arg == "path" and path_expr is None:
@@ -1017,6 +1031,10 @@ class RepositoryAnalyzer:
                     response_model = self._format_response_model(kw.value)
                 elif kw.arg == "status_code":
                     status_code = self._format_status_code(kw.value)
+                elif kw.arg == "summary":
+                    explicit_summary = _eval_str_expr(kw.value, mod.string_consts)
+                elif kw.arg == "deprecated":
+                    deprecated = isinstance(kw.value, ast.Constant) and bool(kw.value.value)
 
             if attr == "api_route" and not methods:
                 methods = ["GET"]
@@ -1046,6 +1064,8 @@ class RepositoryAnalyzer:
                     handler=fn,
                     response_model=response_model,
                     status_code=status_code,
+                    explicit_summary=explicit_summary,
+                    deprecated=deprecated,
                     path_expr=deferred_path_expr,
                 )
             )
@@ -1266,6 +1286,8 @@ class RepositoryAnalyzer:
                         handler=fn_rec,
                         response_model=pending.response_model,
                         status_code=pending.status_code,
+                        explicit_summary=pending.explicit_summary,
+                        deprecated=pending.deprecated,
                     )
                 )
 
@@ -1428,9 +1450,10 @@ class RepositoryAnalyzer:
                             line=hit.handler.line,
                             decorator_line=hit.decorator_line,
                             tags=combined_tags,
-                            summary=doc_first,
+                            summary=hit.explicit_summary or doc_first,
                             response_model=hit.response_model,
                             status_code=hit.status_code,
+                            deprecated=hit.deprecated,
                             is_async=isinstance(hit.handler.node, ast.AsyncFunctionDef),
                             github_url=self.github_line_url(
                                 hit.file, hit.decorator_line
