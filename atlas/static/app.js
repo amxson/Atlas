@@ -520,6 +520,9 @@ function renderRoutesList() {
     if (route.id === state.selectedRouteId) {
       btn.classList.add("is-active");
     }
+    if (route.deprecated) {
+      btn.classList.add("is-deprecated");
+    }
 
     const top = document.createElement("div");
     top.className = "route-row-top";
@@ -531,6 +534,12 @@ function renderRoutesList() {
     pathSpan.textContent = route.path;
     top.appendChild(badge);
     top.appendChild(pathSpan);
+    if (route.deprecated) {
+      const depBadge = document.createElement("span");
+      depBadge.className = "deprecated-badge";
+      depBadge.textContent = "DEPRECATED";
+      top.appendChild(depBadge);
+    }
 
     const sub = document.createElement("div");
     sub.className = "route-sub";
@@ -716,9 +725,12 @@ function renderRouteMetaStrip(route, graph) {
   if (!strip || !route || !graph) return;
   strip.innerHTML = "";
 
-  const addChip = (label, value, extraClass = "") => {
+  const addChip = (label, value, extraClass = "", title = "") => {
     const chip = document.createElement("span");
     chip.className = extraClass ? `meta-chip ${extraClass}` : "meta-chip";
+    if (title) {
+      chip.title = title;
+    }
     if (label) {
       const k = document.createElement("span");
       k.className = "meta-chip-label";
@@ -726,11 +738,20 @@ function renderRouteMetaStrip(route, graph) {
       chip.appendChild(k);
     }
     const v = document.createElement("span");
+    if (extraClass === "is-summary") {
+      v.className = "meta-chip-summary-text";
+    }
     v.textContent = value;
     chip.appendChild(v);
     strip.appendChild(chip);
   };
 
+  if (route.deprecated) {
+    addChip("", "deprecated", "is-deprecated");
+  }
+  if (route.summary) {
+    addChip("summary", route.summary, "is-summary", route.summary);
+  }
   if (Array.isArray(route.prefix_chain) && route.prefix_chain.length > 0) {
     addChip("prefix", route.prefix_chain.join(" -> "));
   }

@@ -663,6 +663,25 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.route-item-btn.is-deprecated .route-path-text {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.deprecated-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid #fca5a5;
+  background: var(--red-soft);
+  color: var(--red);
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
 .route-sub {
   font-family: var(--mono);
   font-size: 0.71rem;
@@ -775,6 +794,22 @@ button:disabled {
   background: #f5f3ff;
   border-color: #c4b5fd;
   color: #5b21b6;
+}
+
+.meta-chip.is-deprecated {
+  background: var(--red-soft);
+  border-color: #fca5a5;
+  color: var(--red);
+}
+
+.meta-chip.is-summary {
+  max-width: 280px;
+}
+
+.meta-chip-summary-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .legend-strip {
