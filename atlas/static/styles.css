@@ -283,6 +283,49 @@ button:disabled {
   text-decoration: underline;
 }
 
+.repo-bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 14px;
+}
+
+.hooks-box summary {
+  cursor: pointer;
+  color: var(--teal);
+  font-weight: 600;
+}
+
+.hooks-box ul {
+  margin: 6px 0 0;
+  padding-left: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.hooks-box li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hook-kind-pill {
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid #99f6e4;
+  background: var(--teal-soft);
+  color: var(--teal);
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 .warnings-box summary {
   cursor: pointer;
   color: var(--amber);

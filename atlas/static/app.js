@@ -36,6 +36,9 @@ const els = {
   repoLink: document.getElementById("repo-link"),
   repoRef: document.getElementById("repo-ref"),
   repoStats: document.getElementById("repo-stats"),
+  hooksBox: document.getElementById("hooks-box"),
+  hooksSummary: document.getElementById("hooks-summary"),
+  hooksList: document.getElementById("hooks-list"),
   warningsBox: document.getElementById("warnings-box"),
   warningsSummary: document.getElementById("warnings-summary"),
   warningsList: document.getElementById("warnings-list"),
@@ -869,6 +872,45 @@ async function applyAnalysisSummary(
   els.repoLink.textContent = `${data.repo.owner}/${data.repo.repo}`;
   els.repoRef.textContent = `@ ${data.repo.ref}`;
   els.repoStats.textContent = `${data.stats.files_parsed} Python files parsed · ${data.stats.routes_found} routes found`;
+
+  if (els.hooksBox && els.hooksSummary && els.hooksList) {
+    const hooks = Array.isArray(data.hooks) ? data.hooks : [];
+    if (hooks.length > 0) {
+      els.hooksBox.hidden = false;
+      els.hooksBox.open = false;
+      els.hooksSummary.textContent = `${hooks.length} app hook(s)`;
+      els.hooksList.innerHTML = "";
+      for (const hook of hooks) {
+        const li = document.createElement("li");
+        const pill = document.createElement("span");
+        pill.className = "hook-kind-pill";
+        pill.textContent = String(hook.kind || "hook").toUpperCase();
+        const label = document.createElement("span");
+        label.textContent = hook.target ? `${hook.name} (${hook.target})` : hook.name;
+        li.appendChild(pill);
+        li.appendChild(label);
+
+        const locText = `${hook.file}:${hook.line}`;
+        if (hook.github_url) {
+          const link = document.createElement("a");
+          link.className = "github-link";
+          link.href = hook.github_url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = locText;
+          li.appendChild(link);
+        } else {
+          const loc = document.createElement("span");
+          loc.className = "mono-meta muted";
+          loc.textContent = locText;
+          li.appendChild(loc);
+        }
+        els.hooksList.appendChild(li);
+      }
+    } else {
+      els.hooksBox.hidden = true;
+    }
+  }
 
   if (data.warnings && data.warnings.length > 0) {
     els.warningsBox.hidden = false;
