@@ -1271,17 +1271,61 @@ class RepositoryAnalyzer:
         )
 
     def _check_app_hook_call(self, mod: ModuleIndex, call: ast.Call) -> None:
+        # Handle curried registration: `app.errorhandler(Exc)(handler)` or `app.exception_handler(Exc)(handler)`.
+        if (
+            isinstance(call.func, ast.Call)
+            and isinstance(call.func.func, ast.Attribute)
+            and call.func.func.attr in ("errorhandler", "exception_handler")
+        ):
+            target_var = _dotted_name(call.func.func.value)
+            if target_var and (
+                target_var in mod.fastapi_vars
+                or target_var in mod.flask_vars
+                or target_var in mod.blueprint_vars
+                or any("fastapi" in imp or "flask" in imp for imp in mod.imports.values())
+            ):
+                exc_expr = call.func.args[0] if call.func.args else None
+                if exc_expr is None:
+                    for kw in call.func.keywords:
+                        if kw.arg in (
+                            "exc_class_or_status_code",
+                            "code_or_exception",
+                        ):
+                            exc_expr = kw.value
+                            break
+                handler_expr = call.args[0] if call.args else None
+                if handler_expr is not None:
+                    self._record_hook(
+                        "exception_handler",
+                        _expr_label(handler_expr),
+                        mod.file,
+                        call.lineno,
+                        target=_expr_label(exc_expr) if exc_expr is not None else None,
+                    )
+            return
+
         if not isinstance(call.func, ast.Attribute):
             return
         attr = call.func.attr
-        if attr not in ("add_middleware", "add_exception_handler", "add_event_handler"):
+        if attr not in (
+            "add_middleware",
+            "add_exception_handler",
+            "add_event_handler",
+            "register_error_handler",
+        ):
             return
         target_var = _dotted_name(call.func.value)
         if not target_var:
             return
         is_known_target = (
             target_var in mod.fastapi_vars
+            or target_var in mod.flask_vars
+            or target_var in mod.blueprint_vars
             or any("fastapi" in imp for imp in mod.imports.values())
+            or (
+                attr == "register_error_handler"
+                and any("flask" in imp for imp in mod.imports.values())
+            )
         )
         if not is_known_target:
             return
@@ -1328,9 +1372,12 @@ class RepositoryAnalyzer:
         exc_expr = call.args[0] if len(call.args) >= 1 else None
         handler_expr = call.args[1] if len(call.args) >= 2 else None
         for kw in call.keywords:
-            if kw.arg == "exc_class_or_status_code" and exc_expr is None:
+            if (
+                kw.arg in ("exc_class_or_status_code", "code_or_exception")
+                and exc_expr is None
+            ):
                 exc_expr = kw.value
-            elif kw.arg == "handler" and handler_expr is None:
+            elif kw.arg in ("handler", "f") and handler_expr is None:
                 handler_expr = kw.value
         if handler_expr is not None:
             self._record_hook(

@@ -1492,6 +1492,46 @@ def user_page(user_id, slug):
     assert params["slug"].annotation == "string"
 
 
+def test_detects_curried_errorhandler_and_register_error_handler():
+    files = {
+        "app.py": """
+from flask import Flask
+
+
+class InvalidUsage(Exception):
+    pass
+
+
+def handle_404(err):
+    return {"error": "missing"}, 404
+
+
+def register_errorhandlers(app):
+    def handle_invalid(error):
+        return {"error": "invalid"}, 400
+
+    app.errorhandler(InvalidUsage)(handle_invalid)
+    app.register_error_handler(404, handle_404)
+
+
+def create_app():
+    app = Flask(__name__)
+    register_errorhandlers(app)
+
+    @app.get("/ok")
+    def ok():
+        return {"ok": True}
+
+    return app
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("curried-err-id")
+    hooks = {(h.kind, h.name, h.target) for h in summary.hooks}
+    assert ("exception_handler", "handle_invalid", "InvalidUsage") in hooks
+    assert ("exception_handler", "handle_404", "404") in hooks
+
+
 
 
 
