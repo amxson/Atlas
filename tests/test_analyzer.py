@@ -1201,6 +1201,64 @@ async def chat_ws():
     assert ws_errors[0].detail == "Unauthorized socket"
 
 
+def test_indexes_pydantic_sqlmodel_typeddict_and_dataclass_schemas():
+    files = {
+        "schemas.py": """
+from dataclasses import dataclass
+from typing import TypedDict
+from pydantic import BaseModel, Field
+from sqlmodel import SQLModel
+
+
+class BaseItem(BaseModel):
+    id: int
+
+
+class BookSchema(BaseItem):
+    title: str = Field(...)
+    notes: str = Field(default="none")
+    published: bool = True
+
+
+class AuthorRow(SQLModel, table=True):
+    name: str
+    bio: str | None = None
+
+
+class TagPayload(TypedDict):
+    slug: str
+
+
+@dataclass
+class FilterOpts:
+    limit: int = 20
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    by_name = {s.name: s for s in analyzer.schemas_by_qualname.values()}
+
+    assert set(by_name.keys()) == {
+        "BaseItem",
+        "BookSchema",
+        "AuthorRow",
+        "TagPayload",
+        "FilterOpts",
+    }
+    book = by_name["BookSchema"]
+    assert book.kind == "pydantic"
+    book_fields = {f.name: f for f in book.fields}
+    assert set(book_fields.keys()) == {"id", "title", "notes", "published"}
+    assert book_fields["id"].required is True
+    assert book_fields["title"].required is True
+    assert book_fields["notes"].required is False
+    assert book_fields["published"].default == "True"
+    assert book_fields["published"].required is False
+
+    assert by_name["AuthorRow"].kind == "sqlmodel"
+    assert by_name["TagPayload"].kind == "typeddict"
+    assert by_name["FilterOpts"].kind == "dataclass"
+
+
 
 
 

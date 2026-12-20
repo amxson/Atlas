@@ -22,6 +22,8 @@ from atlas.models import (
     RouteGraph,
     RouteParam,
     RouteSummary,
+    SchemaField,
+    SchemaModel,
     SourceLine,
     SourceSnippet,
 )
@@ -519,6 +521,7 @@ class RepositoryAnalyzer:
         self.modules_by_file: dict[str, ModuleIndex] = {}
         self.functions_by_qualname: dict[str, FunctionRecord] = {}
         self.classes_by_qualname: dict[str, ClassRecord] = {}
+        self.schemas_by_qualname: dict[str, SchemaModel] = {}
 
         self.routes: list[RouteEntry] = []
         self.routes_by_id: dict[str, RouteEntry] = {}
@@ -526,6 +529,7 @@ class RepositoryAnalyzer:
         self._seen_hooks: set[tuple[str, str, str, int]] = set()
 
         self._index_repository()
+        self._index_schemas()
         self._discover_routes()
 
     def _record_hook(
@@ -618,6 +622,130 @@ class RepositoryAnalyzer:
                 self.modules_by_name.setdefault(mod_name, mod)
 
             self._populate_module(mod)
+
+    def _classify_schema_kind(
+        self, cls: ClassRecord, seen: set[str] | None = None
+    ) -> str | None:
+        if seen is None:
+            seen = set()
+        if cls.qualname in seen:
+            return None
+        seen.add(cls.qualname)
+
+        for dec in cls.node.decorator_list:
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            dotted = _dotted_name(target)
+            if dotted and dotted.rsplit(".", 1)[-1] == "dataclass":
+                return "dataclass"
+
+        for base_name in cls.base_names:
+            tail = base_name.rsplit(".", 1)[-1]
+            if tail in ("BaseModel", "BaseSettings"):
+                return "pydantic"
+            if tail == "SQLModel":
+                return "sqlmodel"
+            if tail == "TypedDict":
+                return "typeddict"
+
+        mod = self.modules_by_name.get(cls.module)
+        if mod is not None:
+            for base_name in cls.base_names:
+                base_cls = self._resolve_class_by_ref(mod, base_name)
+                if base_cls is not None:
+                    kind = self._classify_schema_kind(base_cls, seen)
+                    if kind is not None:
+                        return kind
+        return None
+
+    def _extract_class_schema_fields(
+        self, cls: ClassRecord, seen: set[str] | None = None
+    ) -> list[SchemaField]:
+        if seen is None:
+            seen = set()
+        if cls.qualname in seen:
+            return []
+        seen.add(cls.qualname)
+
+        fields_by_name: dict[str, SchemaField] = {}
+        mod = self.modules_by_name.get(cls.module)
+        if mod is not None:
+            for base_name in cls.base_names:
+                base_cls = self._resolve_class_by_ref(mod, base_name)
+                if base_cls is not None:
+                    for inherited in self._extract_class_schema_fields(base_cls, seen):
+                        fields_by_name[inherited.name] = inherited
+
+        for item in cls.node.body:
+            if not isinstance(item, ast.AnnAssign) or not isinstance(
+                item.target, ast.Name
+            ):
+                continue
+            fname = item.target.id
+            if fname.startswith("_") or fname == "model_config":
+                continue
+
+            ann_text: str | None = None
+            try:
+                raw_ann = ast.unparse(item.annotation).strip()
+                ann_text = raw_ann if len(raw_ann) <= 64 else raw_ann[:61] + "..."
+            except Exception:
+                ann_text = None
+
+            default_text: str | None = None
+            required = item.value is None
+            if item.value is not None:
+                try:
+                    raw_def = ast.unparse(item.value).strip()
+                    default_text = (
+                        raw_def if len(raw_def) <= 48 else raw_def[:45] + "..."
+                    )
+                except Exception:
+                    default_text = None
+
+                # Treat `Field(...)` with Ellipsis and no default/default_factory as required.
+                if isinstance(item.value, ast.Call):
+                    callee = _dotted_name(item.value.func)
+                    if callee and callee.rsplit(".", 1)[-1] == "Field":
+                        has_default_kw = any(
+                            kw.arg in ("default", "default_factory")
+                            and not (
+                                kw.arg == "default"
+                                and isinstance(kw.value, ast.Constant)
+                                and kw.value.value is Ellipsis
+                            )
+                            for kw in item.value.keywords
+                        )
+                        has_default_pos = bool(item.value.args) and not (
+                            isinstance(item.value.args[0], ast.Constant)
+                            and item.value.args[0].value is Ellipsis
+                        )
+                        required = not (has_default_kw or has_default_pos)
+
+            fields_by_name[fname] = SchemaField(
+                name=fname,
+                annotation=ann_text,
+                default=default_text,
+                required=required,
+            )
+
+        return list(fields_by_name.values())
+
+    def _index_schemas(self) -> None:
+        for qualname, cls in sorted(self.classes_by_qualname.items()):
+            kind = self._classify_schema_kind(cls)
+            if kind is None:
+                continue
+            fields = self._extract_class_schema_fields(cls)
+            self.schemas_by_qualname[qualname] = SchemaModel(
+                name=cls.name,
+                qualname=qualname,
+                kind=kind,  # type: ignore[arg-type]
+                bases=list(cls.base_names),
+                fields=fields,
+                file=cls.file,
+                line=cls.line,
+                github_url=self.github_line_url(cls.file, cls.line),
+            )
 
     def _populate_module(self, mod: ModuleIndex) -> None:
         for stmt in mod.tree.body:

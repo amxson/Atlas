@@ -147,6 +147,28 @@ class RaisedError(BaseModel):
     snippet: SourceSnippet | None = None
 
 
+class SchemaField(BaseModel):
+    """One field declared on a Pydantic, SQLModel, TypedDict, or dataclass schema."""
+
+    name: str
+    annotation: str | None = None
+    default: str | None = None
+    required: bool = True
+
+
+class SchemaModel(BaseModel):
+    """Indexed request/response schema definition discovered in repository source."""
+
+    name: str
+    qualname: str
+    kind: Literal["pydantic", "sqlmodel", "dataclass", "typeddict"]
+    bases: list[str] = Field(default_factory=list)
+    fields: list[SchemaField] = Field(default_factory=list)
+    file: str
+    line: int
+    github_url: str | None = None
+
+
 class RouteDetail(BaseModel):
     """Full payload returned when a user selects a route."""
 
