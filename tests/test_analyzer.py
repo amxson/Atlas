@@ -1047,6 +1047,57 @@ def update_item(
     assert by_name["dry_run"].default == "False"
 
 
+def test_resolves_bare_depends_class_annotation_shortcut():
+    files = {
+        "services.py": """
+def load_config():
+    return {"mode": "strict"}
+
+
+class AuthService:
+    def __init__(self):
+        self.cfg = load_config()
+
+    def verify(self):
+        return check_token()
+
+
+def check_token():
+    return True
+""",
+        "main.py": """
+from typing import Annotated, Optional
+from fastapi import Depends, FastAPI
+from services import AuthService
+
+app = FastAPI()
+
+AuthDep = Annotated[Optional[AuthService], Depends()]
+
+
+@app.get("/secure")
+def secure_route(
+    svc: AuthService = Depends(),
+    opt_svc: Optional[AuthService] = Depends(),
+    ann_svc: AuthDep = None,
+):
+    return svc.verify()
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("bare-depends-id")
+    graph = analyzer.build_route_graph(summary.routes[0].id)
+    nodes_by_label = {n.label: n for n in graph.nodes}
+
+    assert "AuthService" in nodes_by_label
+    assert nodes_by_label["AuthService"].resolved is True
+    assert nodes_by_label["AuthService"].kind == "dependency"
+    assert "load_config" in nodes_by_label
+    assert "AuthService.verify" in nodes_by_label
+    assert "check_token" in nodes_by_label
+    assert all("Dynamic dependency" not in (n.reason or "") for n in graph.nodes)
+
+
 
 
 

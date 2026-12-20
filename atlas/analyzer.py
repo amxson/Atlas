@@ -1805,7 +1805,25 @@ class RepositoryAnalyzer:
                                 dep_expr = kw.value
                                 break
                     if dep_expr is None and arg.annotation is not None:
-                        dep_expr = arg.annotation
+                        ann_mod = mod
+                        candidate_ann = arg.annotation
+                        resolved_ann = self._resolve_annotated_alias(mod, candidate_ann)
+                        if resolved_ann is not None:
+                            ann_mod, ann_expr = resolved_ann
+                            if (
+                                isinstance(ann_expr, ast.Subscript)
+                                and isinstance(ann_expr.slice, ast.Tuple)
+                                and ann_expr.slice.elts
+                            ):
+                                candidate_ann = ann_expr.slice.elts[0]
+                        deps.append(
+                            (
+                                ann_mod.module,
+                                _unwrap_optional_annotation(candidate_ann),
+                                call.lineno,
+                            )
+                        )
+                        continue
                     if dep_expr is not None:
                         deps.append((mod.module, dep_expr, call.lineno))
                         continue
@@ -1828,7 +1846,9 @@ class RepositoryAnalyzer:
                                             dep_expr = kw.value
                                             break
                                 if dep_expr is None and ann_expr.slice.elts:
-                                    dep_expr = ann_expr.slice.elts[0]
+                                    dep_expr = _unwrap_optional_annotation(
+                                        ann_expr.slice.elts[0]
+                                    )
                                 if dep_expr is not None:
                                     deps.append(
                                         (
