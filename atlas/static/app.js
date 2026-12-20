@@ -44,6 +44,7 @@ const els = {
   overviewMethods: document.getElementById("overview-methods"),
   overviewCoverage: document.getElementById("overview-coverage"),
   overviewDeps: document.getElementById("overview-deps"),
+  overviewSchemas: document.getElementById("overview-schemas"),
   hooksBox: document.getElementById("hooks-box"),
   hooksSummary: document.getElementById("hooks-summary"),
   hooksList: document.getElementById("hooks-list"),
@@ -1421,39 +1422,86 @@ function renderOverview(data) {
       li.className = "muted";
       li.textContent = "No shared dependencies detected.";
       els.overviewDeps.appendChild(li);
-      return;
+    } else {
+      for (const dep of deps) {
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "overview-dep-btn";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = dep.name;
+        const metaSpan = document.createElement("span");
+        metaSpan.className = "overview-dep-meta";
+        metaSpan.textContent = `${dep.route_count} route${dep.route_count === 1 ? "" : "s"}`;
+        btn.appendChild(nameSpan);
+        btn.appendChild(metaSpan);
+        btn.title = dep.file ? `${dep.file}:${dep.line || 1} — filter routes using ${dep.name}` : dep.qualname;
+        btn.addEventListener("click", () => {
+          setOverviewOpen(false);
+          if (!state.deepSearch && els.routeDeepBtn) {
+            state.deepSearch = true;
+            els.routeDeepBtn.classList.add("is-active");
+            els.routeDeepBtn.setAttribute("aria-pressed", "true");
+          }
+          state.methodFilter = "ALL";
+          renderMethodFilterBar();
+          els.routeFilter.value = dep.name;
+          handleRouteFilterChanged({ immediate: true });
+          if (window.innerWidth <= 860) {
+            setMobileTab("routes");
+          }
+        });
+        li.appendChild(btn);
+        els.overviewDeps.appendChild(li);
+      }
     }
+  }
 
-    for (const dep of deps) {
+  if (els.overviewSchemas) {
+    els.overviewSchemas.innerHTML = "";
+    const schemas = Array.isArray(data.schemas) ? data.schemas : [];
+    if (schemas.length === 0) {
       const li = document.createElement("li");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "overview-dep-btn";
-      const nameSpan = document.createElement("span");
-      nameSpan.textContent = dep.name;
-      const metaSpan = document.createElement("span");
-      metaSpan.className = "overview-dep-meta";
-      metaSpan.textContent = `${dep.route_count} route${dep.route_count === 1 ? "" : "s"}`;
-      btn.appendChild(nameSpan);
-      btn.appendChild(metaSpan);
-      btn.title = dep.file ? `${dep.file}:${dep.line || 1} — filter routes using ${dep.name}` : dep.qualname;
-      btn.addEventListener("click", () => {
-        setOverviewOpen(false);
-        if (!state.deepSearch && els.routeDeepBtn) {
-          state.deepSearch = true;
-          els.routeDeepBtn.classList.add("is-active");
-          els.routeDeepBtn.setAttribute("aria-pressed", "true");
+      li.className = "muted";
+      li.textContent = "No Pydantic, SQLModel, TypedDict, or dataclass schemas found.";
+      els.overviewSchemas.appendChild(li);
+    } else {
+      for (const schema of schemas) {
+        const li = document.createElement("li");
+        li.className = "overview-schema-row";
+
+        const left = document.createElement("span");
+        left.className = "overview-schema-left";
+        const nameEl = document.createElement("strong");
+        nameEl.textContent = schema.name;
+        const kindEl = document.createElement("span");
+        kindEl.className = "schema-kind-pill";
+        kindEl.textContent = schema.kind || "model";
+        left.append(nameEl, kindEl);
+
+        const right = document.createElement("span");
+        right.className = "overview-schema-right";
+        const countEl = document.createElement("span");
+        const fieldCount = Array.isArray(schema.fields) ? schema.fields.length : 0;
+        countEl.textContent = `${fieldCount} field${fieldCount === 1 ? "" : "s"}`;
+        right.appendChild(countEl);
+        if (schema.github_url) {
+          const link = document.createElement("a");
+          link.className = "github-link";
+          link.href = schema.github_url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = `${schema.file}:${schema.line} ↗`;
+          right.appendChild(link);
+        } else if (schema.file) {
+          const loc = document.createElement("span");
+          loc.textContent = `${schema.file}:${schema.line}`;
+          right.appendChild(loc);
         }
-        state.methodFilter = "ALL";
-        renderMethodFilterBar();
-        els.routeFilter.value = dep.name;
-        handleRouteFilterChanged({ immediate: true });
-        if (window.innerWidth <= 860) {
-          setMobileTab("routes");
-        }
-      });
-      li.appendChild(btn);
-      els.overviewDeps.appendChild(li);
+
+        li.append(left, right);
+        els.overviewSchemas.appendChild(li);
+      }
     }
   }
 }
@@ -1468,16 +1516,27 @@ async function loadAndRenderOverview() {
   if (els.overviewDeps) {
     els.overviewDeps.innerHTML = '<li class="muted">Loading overview…</li>';
   }
+  if (els.overviewSchemas) {
+    els.overviewSchemas.innerHTML = '<li class="muted">Loading schemas…</li>';
+  }
   try {
-    const res = await fetch(`/api/analyses/${encodeURIComponent(aid)}/overview`);
-    const data = await res.json();
-    if (!res.ok) {
+    const [ovRes, scRes] = await Promise.all([
+      fetch(`/api/analyses/${encodeURIComponent(aid)}/overview`),
+      fetch(`/api/analyses/${encodeURIComponent(aid)}/schemas`),
+    ]);
+    const data = await ovRes.json();
+    if (!ovRes.ok) {
       showError(data.detail || "Could not load repository overview.");
       setOverviewOpen(false);
       return;
     }
-    state.overviewCache.set(aid, data);
-    renderOverview(data);
+    const schemasPayload = scRes.ok ? await scRes.json() : { schemas: [] };
+    const merged = {
+      ...data,
+      schemas: Array.isArray(schemasPayload.schemas) ? schemasPayload.schemas : [],
+    };
+    state.overviewCache.set(aid, merged);
+    renderOverview(merged);
   } catch (err) {
     showError(`Failed loading overview: ${err.message}`);
     setOverviewOpen(false);
