@@ -88,6 +88,7 @@ const els = {
   exportPngBtn: document.getElementById("export-png-btn"),
   exportJsonBtn: document.getElementById("export-json-btn"),
   exportMdBtn: document.getElementById("export-md-btn"),
+  exportHtmlBtn: document.getElementById("export-html-btn"),
   compareBtn: document.getElementById("compare-btn"),
   compareModal: document.getElementById("compare-modal"),
   compareClose: document.getElementById("compare-close"),
@@ -1553,6 +1554,19 @@ if (els.exportMdBtn) {
     if (!state.routeDetail) return;
     const md = routeDetailToMarkdown(state.routeDetail);
     copyTextWithFeedback(els.exportMdBtn, md, "MD");
+  });
+}
+if (els.exportHtmlBtn) {
+  els.exportHtmlBtn.addEventListener("click", () => {
+    if (!state.analysis || !state.routeDetail?.route) return;
+    const aid = encodeURIComponent(state.analysis.analysis_id);
+    const rid = encodeURIComponent(state.routeDetail.route.id);
+    const a = document.createElement("a");
+    a.href = `/api/analyses/${aid}/routes/${rid}/report.html`;
+    a.download = `atlas_${routeExportSlug(state.routeDetail.route) || "route"}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   });
 }
 

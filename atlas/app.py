@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from atlas.export import route_detail_to_html
 from atlas.github import AtlasError, RepoNotFoundError
 from atlas.models import (
     AnalysisSummary,
@@ -84,6 +86,24 @@ def create_app(
     )
     async def route_detail(analysis_id: str, route_id: str) -> RouteDetail:
         return svc.get_route_detail(analysis_id, route_id)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/routes/{route_id}/report.html",
+        response_class=HTMLResponse,
+    )
+    async def route_report_html(analysis_id: str, route_id: str) -> HTMLResponse:
+        detail = svc.get_route_detail(analysis_id, route_id)
+        cached = svc._cache.get(analysis_id)
+        repo_meta = cached.summary.repo if cached is not None else None
+        html_doc = route_detail_to_html(detail, repo_meta)
+        raw_slug = f"{detail.route.method}_{detail.route.path}"
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", raw_slug).strip("_") or "route"
+        return HTMLResponse(
+            content=html_doc,
+            headers={
+                "Content-Disposition": f'attachment; filename="atlas_{slug}.html"'
+            },
+        )
 
     @app.get(
         "/api/analyses/{analysis_id}/search",

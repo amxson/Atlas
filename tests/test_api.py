@@ -455,6 +455,24 @@ def test_route_detail_to_html_escapes_and_includes_sections():
     assert "https://" not in doc and "http://" not in doc
 
 
+def test_route_report_html_endpoint():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+    local = client.get("/api/local").json()
+    aid = local["analysis_id"]
+    route = local["routes"][0]
+
+    res = client.get(f"/api/analyses/{aid}/routes/{route['id']}/report.html")
+    assert res.status_code == 200
+    assert "text/html" in res.headers["content-type"]
+    assert "attachment;" in res.headers.get("content-disposition", "")
+    assert "<!DOCTYPE html>" in res.text
+    assert f"{route['method']} {route['path']}" in res.text
+
+    missing = client.get("/api/analyses/nope/routes/nope/report.html")
+    assert missing.status_code == 404
+
+
 
 
 
