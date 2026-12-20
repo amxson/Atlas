@@ -96,6 +96,7 @@ const els = {
   evidenceMeta: document.getElementById("evidence-meta"),
   evidenceReason: document.getElementById("evidence-reason"),
   evidenceCode: document.getElementById("evidence-code"),
+  evidenceUsages: document.getElementById("evidence-usages"),
   lessonPrev: document.getElementById("lesson-prev"),
   lessonNext: document.getElementById("lesson-next"),
   lessonCounter: document.getElementById("lesson-counter"),
@@ -135,6 +136,8 @@ const state = {
   currentLocation: "",
   currentGithubUrl: "",
   overviewCache: new Map(),
+  usagesCache: new Map(),
+  usagesSeq: 0,
   visibleRoutes: [],
   mobileTab: "routes",
 };
@@ -393,10 +396,83 @@ function showNodeEvidence(node) {
 
   setEvidenceActions(node.file, node.line, node.github_url);
   renderCodeSnippet(els.evidenceCode, node.snippet);
+  loadEvidenceUsages(node);
+}
+
+function clearEvidenceUsages() {
+  state.usagesSeq += 1;
+  if (els.evidenceUsages) {
+    els.evidenceUsages.innerHTML = "";
+    els.evidenceUsages.hidden = true;
+  }
+}
+
+async function loadEvidenceUsages(node) {
+  const container = els.evidenceUsages;
+  if (!container) return;
+  const aid = state.analysis?.analysis_id;
+  if (!aid || !node?.resolved || node.kind === "route" || !node.qualname) {
+    clearEvidenceUsages();
+    return;
+  }
+  const cacheKey = `${aid}:${node.qualname}`;
+  const reqId = (state.usagesSeq += 1);
+
+  const renderUsages = (usages) => {
+    if (reqId !== state.usagesSeq) return;
+    container.innerHTML = "";
+    if (!Array.isArray(usages) || usages.length === 0) {
+      container.hidden = true;
+      return;
+    }
+    const label = document.createElement("span");
+    label.className = "params-strip-label";
+    label.textContent = `used by ${usages.length} route${usages.length === 1 ? "" : "s"}`;
+    container.appendChild(label);
+
+    for (const usage of usages) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isCurrent = usage.route_id === state.selectedRouteId;
+      btn.className = isCurrent ? "usage-pill is-current" : "usage-pill";
+      btn.textContent = `${usage.method} ${usage.path}`;
+      btn.disabled = isCurrent;
+      btn.title = isCurrent
+        ? "Current route"
+        : `Jump to ${usage.method} ${usage.path} (${usage.handler_name})`;
+      if (!isCurrent) {
+        btn.addEventListener("click", () => selectRoute(usage.route_id));
+      }
+      container.appendChild(btn);
+    }
+    container.hidden = false;
+  };
+
+  if (state.usagesCache.has(cacheKey)) {
+    renderUsages(state.usagesCache.get(cacheKey));
+    return;
+  }
+
+  try {
+    const res = await fetch(
+      `/api/analyses/${encodeURIComponent(aid)}/usages?symbol=${encodeURIComponent(node.qualname)}`
+    );
+    if (!res.ok) {
+      if (reqId === state.usagesSeq) container.hidden = true;
+      return;
+    }
+    const data = await res.json();
+    const usages = Array.isArray(data.usages) ? data.usages : [];
+    state.usagesCache.set(cacheKey, usages);
+    renderUsages(usages);
+  } catch {
+    if (reqId === state.usagesSeq) container.hidden = true;
+  }
 }
 
 function showEdgeEvidence(edge) {
   renderer.setSelection({ nodeId: edge.target, edgeId: edge.id });
+  clearEvidenceUsages();
   els.evidenceKind.textContent = edge.resolved
     ? edge.kind === "depends"
       ? "DEPENDS"
@@ -890,6 +966,7 @@ function renderRouteParamsStrip(params) {
 
 function showRaisedErrorEvidence(err) {
   renderer.setSelection({ nodeId: null, edgeId: null });
+  clearEvidenceUsages();
   els.evidenceKind.textContent = "ERROR";
   els.evidenceKind.className = "pill mono-pill is-unresolved";
   els.evidenceTitle.textContent = `${err.status_code} · ${err.in_symbol}`;
@@ -1109,6 +1186,8 @@ async function applyAnalysisSummary(
 ) {
   state.analysis = data;
   state.repoUrl = repoUrl;
+  state.usagesCache.clear();
+  clearEvidenceUsages();
   state.selectedRouteId = null;
   state.routeDetail = null;
   state.methodFilter = "ALL";
