@@ -1,6 +1,7 @@
 import { GraphRenderer } from "./graph.js";
 import { filterGraphByMode, findMatchingNodeIds } from "./layout.js";
 import {
+  computePngExportSize,
   graphToMermaid,
   routeDetailToJson,
   routeDetailToMarkdown,
@@ -83,6 +84,7 @@ const els = {
   orientBtn: document.getElementById("orient-btn"),
   exportMermaidBtn: document.getElementById("export-mermaid-btn"),
   exportSvgBtn: document.getElementById("export-svg-btn"),
+  exportPngBtn: document.getElementById("export-png-btn"),
   exportJsonBtn: document.getElementById("export-json-btn"),
   exportMdBtn: document.getElementById("export-md-btn"),
   compareBtn: document.getElementById("compare-btn"),
@@ -1449,8 +1451,8 @@ els.exportMermaidBtn.addEventListener("click", () => {
   const mermaid = graphToMermaid(state.routeDetail.route, state.routeDetail.graph);
   copyTextWithFeedback(els.exportMermaidBtn, mermaid, "Mermaid");
 });
-els.exportSvgBtn.addEventListener("click", () => {
-  if (!state.routeDetail || !renderer.svg || !renderer.layout) return;
+function buildStandaloneSvgPayload() {
+  if (!state.routeDetail || !renderer.svg || !renderer.layout) return null;
   const clone = renderer.svg.cloneNode(true);
   const w = Math.max(320, Math.ceil(renderer.layout.width));
   const h = Math.max(180, Math.ceil(renderer.layout.height));
@@ -1467,9 +1469,64 @@ els.exportSvgBtn.addEventListener("click", () => {
     height: h,
     title: `${state.routeDetail.route.method} ${state.routeDetail.route.path}`,
   });
+  return { svgDoc, width: w, height: h };
+}
+
+els.exportSvgBtn.addEventListener("click", () => {
+  const payload = buildStandaloneSvgPayload();
+  if (!payload) return;
   const slug = routeExportSlug(state.routeDetail.route);
-  downloadTextFile(`atlas_${slug || "route"}.svg`, svgDoc, "image/svg+xml;charset=utf-8");
+  downloadTextFile(`atlas_${slug || "route"}.svg`, payload.svgDoc, "image/svg+xml;charset=utf-8");
 });
+if (els.exportPngBtn) {
+  els.exportPngBtn.addEventListener("click", () => {
+    const payload = buildStandaloneSvgPayload();
+    if (!payload) return;
+    const slug = routeExportSlug(state.routeDetail.route);
+    const size = computePngExportSize(payload.width, payload.height, 2, 4096);
+    const svgBlob = new Blob([payload.svgDoc], {
+      type: "image/svg+xml;charset=utf-8",
+    });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = size.width;
+        canvas.height = size.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          showError("Canvas 2D context is unavailable for PNG export.");
+          return;
+        }
+        ctx.fillStyle = "#f8f5ef";
+        ctx.fillRect(0, 0, size.width, size.height);
+        ctx.drawImage(img, 0, 0, size.width, size.height);
+        canvas.toBlob((blob) => {
+          if (!blob) {
+            showError("Could not encode PNG diagram.");
+            return;
+          }
+          const pngUrl = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = pngUrl;
+          a.download = `atlas_${slug || "route"}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+        }, "image/png");
+      } finally {
+        URL.revokeObjectURL(svgUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(svgUrl);
+      showError("Could not render SVG for PNG export.");
+    };
+    img.src = svgUrl;
+  });
+}
 els.exportJsonBtn.addEventListener("click", () => {
   if (!state.routeDetail) return;
   const jsonText = routeDetailToJson(state.routeDetail);

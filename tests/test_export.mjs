@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  computePngExportSize,
   graphToMermaid,
   routeDetailToJson,
   routeDetailToMarkdown,
@@ -150,4 +151,17 @@ test("routeDetailToMarkdown includes response_class, raised errors, and schemas"
   assert.ok(md.includes("**BookIn** (`pydantic`) (`app/schemas.py:5`)"));
   assert.ok(md.includes("`title`: `str` (required)"));
   assert.ok(md.includes("`pages`: `int` (default `0`)"));
+});
+
+test("computePngExportSize scales 2x and clamps oversized canvases", () => {
+  const normal = computePngExportSize(800, 420, 2, 4096);
+  assert.equal(normal.width, 1600);
+  assert.equal(normal.height, 840);
+  assert.equal(normal.scale, 2);
+
+  const huge = computePngExportSize(3000, 1500, 2, 4096);
+  assert.ok(huge.width <= 4096);
+  assert.ok(huge.height <= 4096);
+  assert.equal(huge.width, 4096);
+  assert.equal(huge.height, 2048);
 });

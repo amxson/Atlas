@@ -230,3 +230,24 @@ export function routeDetailToMarkdown(detail) {
 
   return lines.join("\n");
 }
+
+/**
+ * Compute bounded pixel dimensions for rasterizing a graph SVG to high-DPI PNG.
+ * @param {number} width
+ * @param {number} height
+ * @param {number} [scale=2]
+ * @param {number} [maxDim=4096]
+ * @returns {{ width: number, height: number, scale: number }}
+ */
+export function computePngExportSize(width, height, scale = 2, maxDim = 4096) {
+  const baseW = Math.max(1, Math.ceil(Number(width) || 960));
+  const baseH = Math.max(1, Math.ceil(Number(height) || 540));
+  const reqScale = Math.max(1, Number(scale) || 2);
+  const limit = Math.max(64, Number(maxDim) || 4096);
+  const effectiveScale = Math.min(reqScale, limit / baseW, limit / baseH);
+  return {
+    width: Math.max(1, Math.round(baseW * effectiveScale)),
+    height: Math.max(1, Math.round(baseH * effectiveScale)),
+    scale: effectiveScale,
+  };
+}
