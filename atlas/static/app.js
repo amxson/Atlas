@@ -855,7 +855,7 @@ function renderRouteParamsStrip(params) {
 }
 
 function showRaisedErrorEvidence(err) {
-  renderer.clearSelection();
+  renderer.setSelection({ nodeId: null, edgeId: null });
   els.evidenceKind.textContent = "ERROR";
   els.evidenceKind.className = "pill mono-pill is-unresolved";
   els.evidenceTitle.textContent = `${err.status_code} · ${err.in_symbol}`;
