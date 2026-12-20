@@ -177,6 +177,7 @@ class RouteDecoratorHit:
     status_code: str | None = None
     explicit_summary: str | None = None
     deprecated: bool = False
+    framework: str = "fastapi"
     path_expr: ast.expr | None = None
 
 
@@ -197,6 +198,7 @@ class PendingApiRouteCall:
     status_code: str | None = None
     explicit_summary: str | None = None
     deprecated: bool = False
+    framework: str = "fastapi"
 
 
 @dataclass
@@ -1669,6 +1671,7 @@ class RepositoryAnalyzer:
                         status_code=pending.status_code,
                         explicit_summary=pending.explicit_summary,
                         deprecated=pending.deprecated,
+                        framework=pending.framework,
                     )
                 )
 
@@ -1851,6 +1854,7 @@ class RepositoryAnalyzer:
                             status_code=hit.status_code,
                             deprecated=hit.deprecated,
                             is_async=isinstance(hit.handler.node, ast.AsyncFunctionDef),
+                            framework=hit.framework,  # type: ignore[arg-type]
                             github_url=self.github_line_url(
                                 hit.file, hit.decorator_line
                             ),
@@ -1875,6 +1879,7 @@ class RepositoryAnalyzer:
         self.hooks.sort(key=lambda h: (h.kind, h.file, h.line, h.name))
 
     def build_summary(self, analysis_id: str, truncated_files: bool = False) -> AnalysisSummary:
+        frameworks = sorted({entry.summary.framework for entry in self.routes})
         return AnalysisSummary(
             analysis_id=analysis_id,
             repo=self.repo,
@@ -1885,6 +1890,7 @@ class RepositoryAnalyzer:
                 routes_found=len(self.routes),
                 truncated_files=truncated_files,
             ),
+            frameworks=frameworks,
             warnings=self.warnings,
             hooks=self.hooks,
             routes=[entry.summary for entry in self.routes],

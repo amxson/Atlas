@@ -60,6 +60,7 @@ class RouteSummary(BaseModel):
     status_code: str | None = None
     deprecated: bool = False
     is_async: bool = False
+    framework: Literal["fastapi", "flask"] = "fastapi"
     github_url: str | None = None
     prefix_chain: list[str] = Field(default_factory=list)
 
@@ -208,6 +209,7 @@ class AnalysisSummary(BaseModel):
     analysis_id: str
     repo: RepoMetadata
     stats: AnalysisStats
+    frameworks: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     hooks: list[AppHook] = Field(default_factory=list)
     routes: list[RouteSummary]

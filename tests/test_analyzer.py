@@ -1347,6 +1347,13 @@ def old():
     }
 
 
+def test_summary_reports_detected_fastapi_framework():
+    analyzer = RepositoryAnalyzer(_load_fixture_files(), _github_meta())
+    summary = analyzer.build_summary("fw-meta-id")
+    assert summary.frameworks == ["fastapi"]
+    assert all(r.framework == "fastapi" for r in summary.routes)
+
+
 
 
 
