@@ -10,7 +10,7 @@ import sys
 import uvicorn
 
 from atlas.app import create_app
-from atlas.export import graph_to_mermaid
+from atlas.export import graph_to_mermaid, route_detail_to_markdown
 from atlas.service import AnalysisService
 
 
@@ -60,6 +60,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print route counts, static coverage, hooks, and shared dependencies for --dir and exit.",
     )
+    parser.add_argument(
+        "--list-schemas",
+        action="store_true",
+        help="Print discovered Pydantic, SQLModel, TypedDict, and dataclass schemas for --dir and exit.",
+    )
+    parser.add_argument(
+        "--export-markdown",
+        type=str,
+        default=None,
+        metavar="QUERY",
+        help="Print a Markdown route report for the first route in --dir matching QUERY and exit.",
+    )
     return parser
 
 
@@ -82,13 +94,15 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     headless = (
         args.list_routes
+        or args.list_schemas
         or args.overview
         or args.export_mermaid is not None
         or args.export_json is not None
+        or args.export_markdown is not None
     )
     if headless and args.dir is None:
         print(
-            "Error: --dir is required with --list-routes, --overview, --export-mermaid, or --export-json.",
+            "Error: --dir is required with --list-routes, --list-schemas, --overview, --export-mermaid, --export-json, or --export-markdown.",
             file=sys.stderr,
         )
         raise SystemExit(2)
@@ -125,6 +139,23 @@ def main(argv: list[str] | None = None) -> None:
                 print("Shared dependencies:")
                 for dep in overview.top_dependencies:
                     print(f"  - {dep.name} ({dep.route_count} routes)")
+            return
+
+        if args.list_schemas:
+            schemas = svc.get_schemas(summary.analysis_id).schemas
+            if not schemas:
+                print("No schemas found.")
+                return
+            for schema in schemas:
+                print(
+                    f"{schema.name} ({schema.kind}, {len(schema.fields)} fields)  {schema.file}:{schema.line}"
+                )
+            return
+
+        if args.export_markdown is not None:
+            match = _find_matching_route(summary.routes, args.export_markdown)
+            detail = svc.get_route_detail(summary.analysis_id, match.id)
+            print(route_detail_to_markdown(detail))
             return
 
         if args.export_json is not None:

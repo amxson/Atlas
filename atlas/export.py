@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from atlas.models import RouteGraph, RouteSummary
+from atlas.models import RouteDetail, RouteGraph, RouteSummary
 
 
 def _sanitize_mermaid_id(raw: str, idx: int) -> str:
@@ -63,4 +63,69 @@ def graph_to_mermaid(route: RouteSummary | None, graph: RouteGraph) -> str:
     lines.append(
         "  classDef unresNode fill:#fef9ec,stroke:#b45309,stroke-dasharray: 5 4,color:#92400e"
     )
+    return "\n".join(lines)
+
+
+def route_detail_to_markdown(detail: RouteDetail) -> str:
+    """Render a RouteDetail payload as a shareable Markdown report."""
+    route = detail.route
+    lines = [f"## {route.method} {route.path}", ""]
+    lines.append(
+        f"- **Handler:** `{route.handler_name}` (`{route.file}:{route.decorator_line}`)"
+    )
+    if route.tags:
+        lines.append(f"- **Tags:** {', '.join(route.tags)}")
+    if route.status_code:
+        lines.append(f"- **Status:** `{route.status_code}`")
+    if route.response_model:
+        lines.append(f"- **Response model:** `{route.response_model}`")
+    if route.response_class:
+        lines.append(f"- **Response class:** `{route.response_class}`")
+    if route.is_async:
+        lines.append("- **Async:** yes")
+    if route.deprecated:
+        lines.append("- **Deprecated:** yes")
+    if route.summary:
+        lines.append(f"- **Summary:** {route.summary}")
+
+    if detail.params:
+        lines.extend(["", "### Parameters", ""])
+        for p in detail.params:
+            ann = f": `{p.annotation}`" if p.annotation else ""
+            default = f" = `{p.default}`" if p.default else ""
+            lines.append(f"- `{p.name}`{ann}{default} ({p.source})")
+
+    if detail.errors:
+        lines.extend(["", "### Raised HTTP Errors", ""])
+        for err in detail.errors:
+            extra = f" — {err.detail}" if err.detail else ""
+            lines.append(
+                f"- `{err.status_code}`{extra} (`{err.file}:{err.line}`) in `{err.in_symbol}`"
+            )
+
+    if detail.schemas:
+        lines.extend(["", "### Schemas", ""])
+        for schema in detail.schemas:
+            lines.append(
+                f"- **{schema.name}** (`{schema.kind}`) (`{schema.file}:{schema.line}`)"
+            )
+            for field in schema.fields:
+                ann = f": `{field.annotation}`" if field.annotation else ""
+                req = (
+                    "required"
+                    if field.required
+                    else (f"default `{field.default}`" if field.default else "optional")
+                )
+                lines.append(f"  - `{field.name}`{ann} ({req})")
+
+    lines.extend(
+        ["", "### Call Graph", "", "```mermaid", graph_to_mermaid(route, detail.graph), "```"]
+    )
+
+    if detail.lesson:
+        lines.extend(["", "### Walkthrough", ""])
+        for step in detail.lesson:
+            loc = f" (`{step.file}:{step.line or 1}`)" if step.file else ""
+            lines.append(f"{step.index}. **{step.title}**{loc} — {step.summary}")
+
     return "\n".join(lines)

@@ -304,6 +304,49 @@ def create_note(payload: Optional[CreateNote] = None):
     assert missing.status_code == 404
 
 
+def test_cli_list_schemas_and_export_markdown(tmp_path, capsys):
+    from atlas.__main__ import main
+
+    (tmp_path / "main.py").write_text(
+        """
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+app = FastAPI()
+
+
+class NoteIn(BaseModel):
+    title: str
+    archived: bool = False
+
+
+@app.post("/notes")
+def create_note(note: NoteIn):
+    if not note.title:
+        raise HTTPException(400, detail="Title required")
+    return note
+""",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit) as missing_exc:
+        main(["--list-schemas"])
+    assert missing_exc.value.code == 2
+
+    main(["--dir", str(tmp_path), "--list-schemas"])
+    schemas_out = capsys.readouterr().out
+    assert "NoteIn (pydantic, 2 fields)" in schemas_out
+
+    main(["--dir", str(tmp_path), "--export-markdown", "POST /notes"])
+    md_out = capsys.readouterr().out
+    assert "## POST /notes" in md_out
+    assert "### Raised HTTP Errors" in md_out
+    assert "Title required" in md_out
+    assert "### Schemas" in md_out
+    assert "**NoteIn**" in md_out
+    assert "```mermaid" in md_out
+
+
 
 
 
