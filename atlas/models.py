@@ -131,7 +131,17 @@ class RouteParam(BaseModel):
 
     name: str
     annotation: str | None = None
-    source: Literal["path", "depends", "body_or_query"]
+    source: Literal[
+        "path",
+        "query",
+        "header",
+        "cookie",
+        "body",
+        "form",
+        "file",
+        "depends",
+        "body_or_query",
+    ]
     default: str | None = None
 
 

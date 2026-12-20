@@ -1259,6 +1259,54 @@ class FilterOpts:
     assert by_name["FilterOpts"].kind == "dataclass"
 
 
+def test_refines_fastapi_param_sources_and_infers_schema_body():
+    files = {
+        "schemas.py": """
+from pydantic import BaseModel
+
+
+class ItemPayload(BaseModel):
+    name: str
+""",
+        "main.py": """
+from typing import Annotated
+from fastapi import Body, Cookie, FastAPI, Form, Header, Path, Query, UploadFile
+from schemas import ItemPayload
+
+app = FastAPI()
+
+
+@app.post("/items/{item_id}")
+def upload_item(
+    item_id: Annotated[int, Path(gt=0)],
+    q: str = Query(default=""),
+    x_token: Annotated[str, Header()] = "",
+    session: str | None = Cookie(default=None),
+    payload: ItemPayload | None = None,
+    note: str = Form(...),
+    raw: dict = Body(...),
+    attachment: UploadFile | None = None,
+):
+    return {}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("param-sources-id")
+    params = analyzer.extract_route_params(summary.routes[0].id)
+    by_name = {p.name: p.source for p in params}
+
+    assert by_name == {
+        "item_id": "path",
+        "q": "query",
+        "x_token": "header",
+        "session": "cookie",
+        "payload": "body",
+        "note": "form",
+        "raw": "body",
+        "attachment": "file",
+    }
+
+
 
 
 

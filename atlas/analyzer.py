@@ -89,6 +89,24 @@ _PURE_STDLIB_METHODS = {
 
 _DEPENDS_NAMES = {"Depends", "Security"}
 
+_PARAM_SOURCE_CALLS = {
+    "Path": "path",
+    "Query": "query",
+    "Header": "header",
+    "Cookie": "cookie",
+    "Body": "body",
+    "Form": "form",
+    "File": "file",
+}
+
+
+def _param_source_from_marker(expr: ast.expr) -> str | None:
+    if isinstance(expr, ast.Call):
+        dotted = _dotted_name(expr.func)
+        if dotted:
+            return _PARAM_SOURCE_CALLS.get(dotted.rsplit(".", 1)[-1])
+    return None
+
 
 @dataclass
 class FunctionRecord:
@@ -2358,9 +2376,12 @@ class RepositoryAnalyzer:
         params: list[RouteParam] = []
         for arg, default in pairs:
             is_dep = False
+            marker_source: str | None = None
             if mod is not None and default is not None:
                 if _is_depends_call(default, mod) is not None:
                     is_dep = True
+                else:
+                    marker_source = _param_source_from_marker(default)
             if not is_dep and mod is not None and arg.annotation is not None:
                 resolved_ann = self._resolve_annotated_alias(mod, arg.annotation)
                 if resolved_ann is not None:
@@ -2368,16 +2389,28 @@ class RepositoryAnalyzer:
                     if isinstance(ann_expr, ast.Subscript) and isinstance(
                         ann_expr.slice, ast.Tuple
                     ):
-                        if any(
-                            _is_depends_call(meta, ann_mod) is not None
-                            for meta in ann_expr.slice.elts[1:]
-                        ):
-                            is_dep = True
+                        for meta in ann_expr.slice.elts[1:]:
+                            if _is_depends_call(meta, ann_mod) is not None:
+                                is_dep = True
+                                break
+                            if marker_source is None:
+                                marker_source = _param_source_from_marker(meta)
 
             if is_dep:
                 source = "depends"
+            elif marker_source is not None:
+                source = marker_source
             elif arg.arg in path_names:
                 source = "path"
+            elif mod is not None and arg.annotation is not None:
+                unwrapped = _unwrap_optional_annotation(arg.annotation)
+                ann_dotted = _dotted_name(unwrapped)
+                if ann_dotted and ann_dotted.rsplit(".", 1)[-1] == "UploadFile":
+                    source = "file"
+                else:
+                    matched_schemas: dict[str, SchemaModel] = {}
+                    self._collect_schemas_from_expr(mod, arg.annotation, matched_schemas)
+                    source = "body" if matched_schemas else "body_or_query"
             else:
                 source = "body_or_query"
 
