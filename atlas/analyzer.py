@@ -1369,14 +1369,46 @@ class RepositoryAnalyzer:
         fn: FunctionRecord,
     ) -> None:
         for dec in stmt.decorator_list:
+            # Bare Flask lifecycle decorators like `@app.before_request` / `@bp.after_request`
+            if isinstance(dec, ast.Attribute) and dec.attr in (
+                "before_request",
+                "after_request",
+                "teardown_request",
+                "teardown_appcontext",
+            ):
+                target_var = _dotted_name(dec.value)
+                if target_var and (
+                    target_var in mod.flask_vars
+                    or target_var in mod.blueprint_vars
+                    or any("flask" in imp for imp in mod.imports.values())
+                ):
+                    hook_kind = (
+                        "lifespan"
+                        if dec.attr.startswith("teardown_")
+                        else "middleware"
+                    )
+                    self._record_hook(
+                        hook_kind,
+                        fn.name,
+                        mod.file,
+                        dec.lineno,
+                        target=dec.attr,
+                    )
+                continue
             if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
                 continue
             attr = dec.func.attr
-            if attr in ("middleware", "exception_handler", "on_event"):
+            if attr in ("middleware", "exception_handler", "on_event", "errorhandler"):
                 target_var = _dotted_name(dec.func.value)
                 if target_var and (
                     target_var in mod.fastapi_vars
+                    or target_var in mod.flask_vars
+                    or target_var in mod.blueprint_vars
                     or any("fastapi" in imp for imp in mod.imports.values())
+                    or (
+                        attr == "errorhandler"
+                        and any("flask" in imp for imp in mod.imports.values())
+                    )
                 ):
                     if attr == "middleware":
                         mw_type_expr = dec.args[0] if dec.args else None
@@ -2467,6 +2499,13 @@ class RepositoryAnalyzer:
                 entry.summary.path,
             )
         )
+        flask_converters: dict[str, str | None] = {}
+        for conv, pname in re.findall(
+            r"<(?:([A-Za-z_][A-Za-z0-9_]*):)?([A-Za-z_][A-Za-z0-9_]*)>",
+            entry.summary.path,
+        ):
+            path_names.add(pname)
+            flask_converters[pname] = conv or "string"
         args = handler.node.args
         pos_args = [*args.posonlyargs, *args.args]
         pos_defaults = [None] * (len(pos_args) - len(args.defaults)) + list(
@@ -2525,6 +2564,8 @@ class RepositoryAnalyzer:
                     ann_text = raw_ann if len(raw_ann) <= 64 else raw_ann[:61] + "..."
                 except Exception:
                     ann_text = None
+            elif arg.arg in flask_converters:
+                ann_text = flask_converters[arg.arg]
 
             default_text: str | None = None
             if default is not None:
@@ -2642,30 +2683,31 @@ class RepositoryAnalyzer:
                 continue
             mod = self.modules_by_name.get(fn.module)
             str_consts = mod.string_consts if mod is not None else {}
+            has_flask_import = (
+                any("flask" in imp or "werkzeug" in imp for imp in mod.imports.values())
+                if mod is not None
+                else False
+            )
 
-            for stmt in _iter_body_statements(fn.node.body):
-                if not isinstance(stmt, ast.Raise) or not isinstance(
-                    stmt.exc, ast.Call
-                ):
-                    continue
-                callee = _dotted_name(stmt.exc.func)
-                if not callee:
-                    continue
-                exc_name = callee.rsplit(".", 1)[-1]
-                if exc_name not in ("HTTPException", "WebSocketException"):
-                    continue
-
+            def record_exc_call(
+                exc_call: ast.Call,
+                line_no: int,
+                exc_name: str,
+            ) -> None:
                 is_ws = exc_name == "WebSocketException"
+                is_abort = exc_name == "abort"
                 code_expr: ast.expr | None = (
-                    stmt.exc.args[0] if len(stmt.exc.args) >= 1 else None
+                    exc_call.args[0] if len(exc_call.args) >= 1 else None
                 )
                 detail_expr: ast.expr | None = (
-                    stmt.exc.args[1] if len(stmt.exc.args) >= 2 else None
+                    exc_call.args[1]
+                    if len(exc_call.args) >= 2 and not is_abort
+                    else None
                 )
-                for kw in stmt.exc.keywords:
+                for kw in exc_call.keywords:
                     if kw.arg in ("status_code", "code") and code_expr is None:
                         code_expr = kw.value
-                    elif kw.arg in ("detail", "reason") and detail_expr is None:
+                    elif kw.arg in ("detail", "reason", "description") and detail_expr is None:
                         detail_expr = kw.value
 
                 status_code = (
@@ -2688,21 +2730,36 @@ class RepositoryAnalyzer:
                         except Exception:
                             detail_text = None
 
-                dedupe_key = (fn.file, stmt.lineno, status_code)
+                dedupe_key = (fn.file, line_no, status_code)
                 if dedupe_key in seen:
-                    continue
+                    return
                 seen.add(dedupe_key)
                 errors.append(
                     RaisedError(
                         status_code=status_code,
                         detail=detail_text,
                         file=fn.file,
-                        line=stmt.lineno,
+                        line=line_no,
                         in_symbol=node.label,
-                        github_url=self.github_line_url(fn.file, stmt.lineno),
-                        snippet=self.make_snippet(fn.file, stmt.lineno),
+                        github_url=self.github_line_url(fn.file, line_no),
+                        snippet=self.make_snippet(fn.file, line_no),
                     )
                 )
+
+            for stmt in _iter_body_statements(fn.node.body):
+                if isinstance(stmt, ast.Raise) and isinstance(stmt.exc, ast.Call):
+                    callee = _dotted_name(stmt.exc.func)
+                    if callee:
+                        exc_name = callee.rsplit(".", 1)[-1]
+                        if exc_name in ("HTTPException", "WebSocketException"):
+                            record_exc_call(stmt.exc, stmt.lineno, exc_name)
+                if has_flask_import:
+                    for call in _iter_expr_calls_in_order(stmt):
+                        callee = _dotted_name(call.func)
+                        if callee and callee.rsplit(".", 1)[-1] == "abort":
+                            record_exc_call(
+                                call, getattr(call, "lineno", stmt.lineno), "abort"
+                            )
 
         return errors
 

@@ -1449,6 +1449,49 @@ app.add_url_rule("/metrics", "metrics_ep", metrics, methods=["GET"])
     assert ("GET", "/metrics") in nested_pairs
 
 
+def test_detects_flask_hooks_abort_errors_and_path_converters():
+    flask_dir = Path(__file__).parent / "fixtures" / "flask_notes_api"
+    fixture_files = {
+        p.relative_to(flask_dir).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted(flask_dir.rglob("*.py"))
+    }
+    analyzer = RepositoryAnalyzer(fixture_files, _github_meta())
+    summary = analyzer.build_summary("flask-enrich-id")
+
+    hooks = {(h.kind, h.name, h.target) for h in summary.hooks}
+    assert ("middleware", "track_request", "before_request") in hooks
+    assert ("exception_handler", "handle_missing", "404") in hooks
+
+    get_note = next(
+        r for r in summary.routes if (r.method, r.path) == ("GET", "/api/notes/<int:note_id>")
+    )
+    graph = analyzer.build_route_graph(get_note.id)
+    errors = analyzer.extract_route_errors(get_note.id, graph)
+    assert len(errors) == 1
+    assert errors[0].status_code == "404"
+    assert errors[0].detail == "Note not found"
+
+    # Unannotated Flask converter param picks up `int` converter type.
+    unann_files = {
+        "app.py": """
+from flask import Flask
+app = Flask(__name__)
+
+
+@app.get("/users/<int:user_id>/<slug>")
+def user_page(user_id, slug):
+    return {}
+""",
+    }
+    unann_analyzer = RepositoryAnalyzer(unann_files, _github_meta())
+    unann_summary = unann_analyzer.build_summary("flask-conv-id")
+    params = {p.name: p for p in unann_analyzer.extract_route_params(unann_summary.routes[0].id)}
+    assert params["user_id"].source == "path"
+    assert params["user_id"].annotation == "int"
+    assert params["slug"].source == "path"
+    assert params["slug"].annotation == "string"
+
+
 
 
 
