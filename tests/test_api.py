@@ -435,6 +435,26 @@ def test_cli_architecture_and_usages(capsys):
     assert "/api/v1/books/{book_id}" in usages_out
 
 
+def test_route_detail_to_html_escapes_and_includes_sections():
+    from atlas.export import route_detail_to_html
+
+    svc = AnalysisService()
+    summary = svc.analyze_local_directory(FIXTURE_DIR)
+    get_book = next(r for r in summary.routes if r.path == "/api/v1/books/{book_id}")
+    detail = svc.get_route_detail(summary.analysis_id, get_book.id)
+    detail.route.summary = "Load <script>alert(1)</script> book"
+
+    doc = route_detail_to_html(detail, summary.repo)
+    assert "<!DOCTYPE html>" in doc
+    assert "GET /api/v1/books/{book_id}" in doc
+    assert "<script>alert(1)</script>" not in doc
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in doc
+    assert "<h2>Parameters</h2>" in doc
+    assert "<h2>Call Graph (Mermaid)</h2>" in doc
+    assert "<h2>Walkthrough</h2>" in doc
+    assert "https://" not in doc and "http://" not in doc
+
+
 
 
 
