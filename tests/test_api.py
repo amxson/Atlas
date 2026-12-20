@@ -518,6 +518,16 @@ def test_app_version_and_packaging_script():
     assert (Path(__file__).parent.parent / "Dockerfile").is_file()
 
 
+def test_cli_version_flag(capsys):
+    from atlas import __version__
+    from atlas.__main__ import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert f"atlas {__version__}" in capsys.readouterr().out
+
+
 
 
 

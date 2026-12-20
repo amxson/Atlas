@@ -9,6 +9,7 @@ import sys
 
 import uvicorn
 
+from atlas import __version__
 from atlas.app import create_app
 from atlas.export import (
     graph_to_mermaid,
@@ -21,7 +22,12 @@ from atlas.service import AnalysisService
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m atlas",
-        description="Run the Atlas FastAPI route and call-graph explorer.",
+        description="Run the Atlas FastAPI and Flask route call-graph explorer.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"atlas {__version__}",
     )
     parser.add_argument(
         "--dir",
