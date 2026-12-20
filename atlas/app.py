@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from atlas import __version__
 from atlas.export import route_detail_to_html
 from atlas.github import AtlasError, RepoNotFoundError
 from atlas.models import (
@@ -40,7 +41,7 @@ def create_app(
 ) -> FastAPI:
     """Build and configure the Atlas FastAPI application."""
     svc = service or AnalysisService()
-    app = FastAPI(title="Atlas", version="0.1.0")
+    app = FastAPI(title="Atlas", version=__version__)
 
     target_dir = local_dir
     if target_dir is None:

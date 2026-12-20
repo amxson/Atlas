@@ -1,3 +1,3 @@
-"""Atlas: static FastAPI route and call-graph explorer."""
+"""Atlas: static FastAPI and Flask route call-graph explorer."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -503,6 +503,21 @@ def test_cli_export_html_out_and_check_coverage(tmp_path, capsys):
     assert fail_exc.value.code == 1
 
 
+def test_app_version_and_packaging_script():
+    import tomllib
+    from atlas import __version__
+
+    app = create_app(AnalysisService())
+    assert app.version == __version__ == "0.2.0"
+
+    pyproject = tomllib.loads(
+        (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    assert pyproject["project"]["version"] == __version__
+    assert pyproject["project"]["scripts"]["atlas"] == "atlas.__main__:main"
+    assert (Path(__file__).parent.parent / "Dockerfile").is_file()
+
+
 
 
 
