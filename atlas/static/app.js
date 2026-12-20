@@ -784,6 +784,9 @@ function renderRouteMetaStrip(route, graph) {
   if (route.response_model) {
     addChip("model", route.response_model);
   }
+  if (route.response_class) {
+    addChip("response", route.response_class);
+  }
   if (route.is_async) {
     addChip("", "async", "is-async");
   }
@@ -813,14 +816,34 @@ function renderRouteParamsStrip(params) {
   label.textContent = "params";
   strip.appendChild(label);
 
+  const sourceLabels = {
+    path: "PATH",
+    query: "QUERY",
+    header: "HEADER",
+    cookie: "COOKIE",
+    body: "BODY",
+    form: "FORM",
+    file: "FILE",
+    depends: "DEPENDS",
+    body_or_query: "INPUT",
+  };
+
   for (const param of params) {
     const chip = document.createElement("span");
     const source = param.source || "body_or_query";
     chip.className = `param-chip param-${source}`;
-    const shortText = param.annotation
+
+    const tag = document.createElement("span");
+    tag.className = "param-source-tag";
+    tag.textContent = sourceLabels[source] || source.toUpperCase();
+    chip.appendChild(tag);
+
+    const textEl = document.createElement("span");
+    textEl.textContent = param.annotation
       ? `${param.name}: ${param.annotation}`
       : param.name;
-    chip.textContent = shortText;
+    chip.appendChild(textEl);
+
     const parts = [`${param.name} (${source})`];
     if (param.annotation) parts.push(`type: ${param.annotation}`);
     if (param.default) parts.push(`default: ${param.default}`);
