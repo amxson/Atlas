@@ -10,7 +10,11 @@ import sys
 import uvicorn
 
 from atlas.app import create_app
-from atlas.export import graph_to_mermaid, route_detail_to_markdown
+from atlas.export import (
+    graph_to_mermaid,
+    route_detail_to_html,
+    route_detail_to_markdown,
+)
 from atlas.service import AnalysisService
 
 
@@ -90,7 +94,38 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="QUERY",
         help="Print a Markdown route report for the first route in --dir matching QUERY and exit.",
     )
+    parser.add_argument(
+        "--export-html",
+        type=str,
+        default=None,
+        metavar="QUERY",
+        help="Print a standalone HTML route report for the first route in --dir matching QUERY and exit.",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Write --export-mermaid, --export-json, --export-markdown, or --export-html output to PATH.",
+    )
+    parser.add_argument(
+        "--check-coverage",
+        type=float,
+        default=None,
+        metavar="MIN_PCT",
+        help="Fail with exit code 1 if resolved node coverage percentage for --dir is below MIN_PCT.",
+    )
     return parser
+
+
+def _emit_output(text: str, out_path: Path | None) -> None:
+    if out_path is not None:
+        resolved = out_path.expanduser().resolve()
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text(text, encoding="utf-8")
+        print(f"Wrote {resolved}")
+    else:
+        print(text)
 
 
 def _find_matching_route(routes, raw_query: str):
@@ -118,13 +153,15 @@ def main(argv: list[str] | None = None) -> None:
         or args.overview
         or args.architecture
         or args.usages is not None
+        or args.check_coverage is not None
         or args.export_mermaid is not None
         or args.export_json is not None
         or args.export_markdown is not None
+        or args.export_html is not None
     )
     if headless and args.dir is None:
         print(
-            "Error: --dir is required with --list-routes, --list-schemas, --overview, --architecture, --usages, --export-mermaid, --export-json, or --export-markdown.",
+            "Error: --dir is required for headless analysis, export, or --check-coverage modes.",
             file=sys.stderr,
         )
         raise SystemExit(2)
@@ -200,21 +237,42 @@ def main(argv: list[str] | None = None) -> None:
                 )
             return
 
+        if args.check_coverage is not None:
+            overview = svc.get_overview(summary.analysis_id)
+            total = overview.total_resolved_nodes + overview.total_unresolved_nodes
+            pct = (overview.total_resolved_nodes / total * 100.0) if total > 0 else 0.0
+            print(
+                f"Coverage: {pct:.1f}% ({overview.total_resolved_nodes}/{total} resolved nodes)"
+            )
+            if pct < args.check_coverage:
+                print(
+                    f"Error: coverage {pct:.1f}% is below threshold {args.check_coverage:.1f}%.",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1)
+            return
+
+        if args.export_html is not None:
+            match = _find_matching_route(summary.routes, args.export_html)
+            detail = svc.get_route_detail(summary.analysis_id, match.id)
+            _emit_output(route_detail_to_html(detail, summary.repo), args.out)
+            return
+
         if args.export_markdown is not None:
             match = _find_matching_route(summary.routes, args.export_markdown)
             detail = svc.get_route_detail(summary.analysis_id, match.id)
-            print(route_detail_to_markdown(detail))
+            _emit_output(route_detail_to_markdown(detail), args.out)
             return
 
         if args.export_json is not None:
             match = _find_matching_route(summary.routes, args.export_json)
             detail = svc.get_route_detail(summary.analysis_id, match.id)
-            print(detail.model_dump_json(indent=2))
+            _emit_output(detail.model_dump_json(indent=2), args.out)
             return
 
         match = _find_matching_route(summary.routes, args.export_mermaid or "")
         detail = svc.get_route_detail(summary.analysis_id, match.id)
-        print(graph_to_mermaid(detail.route, detail.graph))
+        _emit_output(graph_to_mermaid(detail.route, detail.graph), args.out)
         return
 
     if local_dir is not None:

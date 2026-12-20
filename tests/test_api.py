@@ -473,6 +473,36 @@ def test_route_report_html_endpoint():
     assert missing.status_code == 404
 
 
+def test_cli_export_html_out_and_check_coverage(tmp_path, capsys):
+    from atlas.__main__ import main
+
+    out_file = tmp_path / "reports" / "book.html"
+    main(
+        [
+            "--dir",
+            str(FIXTURE_DIR),
+            "--export-html",
+            "/api/v1/books/{book_id}",
+            "--out",
+            str(out_file),
+        ]
+    )
+    assert out_file.exists()
+    content = out_file.read_text(encoding="utf-8")
+    assert "<!DOCTYPE html>" in content
+    assert "GET /api/v1/books/{book_id}" in content
+
+    # Coverage threshold pass (fixture has > 50% resolved).
+    main(["--dir", str(FIXTURE_DIR), "--check-coverage", "50"])
+    cov_out = capsys.readouterr().out
+    assert "Coverage:" in cov_out
+
+    # Coverage threshold fail.
+    with pytest.raises(SystemExit) as fail_exc:
+        main(["--dir", str(FIXTURE_DIR), "--check-coverage", "99.9"])
+    assert fail_exc.value.code == 1
+
+
 
 
 
