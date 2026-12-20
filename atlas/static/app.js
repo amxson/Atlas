@@ -70,6 +70,9 @@ const els = {
   routeMetaStrip: document.getElementById("route-meta-strip"),
   routeParamsStrip: document.getElementById("route-params-strip"),
   routeErrorsStrip: document.getElementById("route-errors-strip"),
+  routeSchemasBox: document.getElementById("route-schemas-box"),
+  routeSchemasSummary: document.getElementById("route-schemas-summary"),
+  routeSchemasList: document.getElementById("route-schemas-list"),
   zoomOutBtn: document.getElementById("zoom-out-btn"),
   zoomInBtn: document.getElementById("zoom-in-btn"),
   zoomFitBtn: document.getElementById("zoom-fit-btn"),
@@ -883,6 +886,96 @@ function renderRouteErrorsStrip(errors) {
   strip.hidden = false;
 }
 
+function renderRouteSchemasBox(schemas) {
+  const box = els.routeSchemasBox;
+  const summaryEl = els.routeSchemasSummary;
+  const listEl = els.routeSchemasList;
+  if (!box || !summaryEl || !listEl) return;
+  listEl.innerHTML = "";
+  box.open = false;
+
+  if (!Array.isArray(schemas) || schemas.length === 0) {
+    box.hidden = true;
+    return;
+  }
+
+  summaryEl.textContent = `${schemas.length} schema${schemas.length === 1 ? "" : "s"}`;
+  for (const schema of schemas) {
+    const card = document.createElement("div");
+    card.className = "schema-card";
+
+    const head = document.createElement("div");
+    head.className = "schema-card-head";
+
+    const titleWrap = document.createElement("span");
+    titleWrap.className = "schema-card-title";
+    titleWrap.textContent = schema.name;
+
+    const kindPill = document.createElement("span");
+    kindPill.className = "schema-kind-pill";
+    kindPill.textContent = schema.kind || "model";
+    titleWrap.appendChild(kindPill);
+    head.appendChild(titleWrap);
+
+    if (schema.github_url) {
+      const link = document.createElement("a");
+      link.className = "github-link";
+      link.href = schema.github_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = `${schema.file}:${schema.line} ↗`;
+      head.appendChild(link);
+    } else if (schema.file) {
+      const loc = document.createElement("span");
+      loc.className = "muted mono-meta";
+      loc.textContent = `${schema.file}:${schema.line}`;
+      head.appendChild(loc);
+    }
+    card.appendChild(head);
+
+    if (Array.isArray(schema.bases) && schema.bases.length > 0) {
+      const bases = document.createElement("div");
+      bases.className = "schema-bases";
+      bases.textContent = `extends ${schema.bases.join(", ")}`;
+      card.appendChild(bases);
+    }
+
+    if (Array.isArray(schema.fields) && schema.fields.length > 0) {
+      const table = document.createElement("table");
+      table.className = "schema-fields";
+      const tbody = document.createElement("tbody");
+      for (const field of schema.fields) {
+        const tr = document.createElement("tr");
+        const tdName = document.createElement("td");
+        tdName.className = "schema-field-name";
+        tdName.textContent = field.name;
+
+        const tdType = document.createElement("td");
+        tdType.className = "schema-field-type";
+        tdType.textContent = field.annotation || "Any";
+
+        const tdReq = document.createElement("td");
+        tdReq.className = field.required
+          ? "schema-field-req"
+          : "schema-field-req is-optional";
+        tdReq.textContent = field.required
+          ? "req"
+          : field.default
+            ? `= ${field.default}`
+            : "opt";
+
+        tr.append(tdName, tdType, tdReq);
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      card.appendChild(table);
+    }
+
+    listEl.appendChild(card);
+  }
+  box.hidden = false;
+}
+
 function syncUrlHash() {
   if (!state.analysis || state.analysis.repo?.source_type !== "github" || !state.repoUrl) {
     return;
@@ -923,6 +1016,7 @@ async function selectRoute(
     renderRouteMetaStrip(data.route, data.graph);
     renderRouteParamsStrip(data.params);
     renderRouteErrorsStrip(data.errors);
+    renderRouteSchemasBox(data.schemas);
 
     if (data.graph.truncated && data.graph.truncation_note) {
       els.graphTruncatedNote.textContent = data.graph.truncation_note;
