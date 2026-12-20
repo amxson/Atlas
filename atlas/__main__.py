@@ -72,6 +72,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print discovered Pydantic, SQLModel, TypedDict, and dataclass schemas for --dir and exit.",
     )
     parser.add_argument(
+        "--architecture",
+        action="store_true",
+        help="Print router module to shared dependency topology for --dir and exit.",
+    )
+    parser.add_argument(
+        "--usages",
+        type=str,
+        default=None,
+        metavar="SYMBOL",
+        help="Print all routes in --dir referencing SYMBOL as a dependency or call and exit.",
+    )
+    parser.add_argument(
         "--export-markdown",
         type=str,
         default=None,
@@ -104,13 +116,15 @@ def main(argv: list[str] | None = None) -> None:
         args.list_routes
         or args.list_schemas
         or args.overview
+        or args.architecture
+        or args.usages is not None
         or args.export_mermaid is not None
         or args.export_json is not None
         or args.export_markdown is not None
     )
     if headless and args.dir is None:
         print(
-            "Error: --dir is required with --list-routes, --list-schemas, --overview, --export-mermaid, --export-json, or --export-markdown.",
+            "Error: --dir is required with --list-routes, --list-schemas, --overview, --architecture, --usages, --export-mermaid, --export-json, or --export-markdown.",
             file=sys.stderr,
         )
         raise SystemExit(2)
@@ -157,6 +171,32 @@ def main(argv: list[str] | None = None) -> None:
             for schema in schemas:
                 print(
                     f"{schema.name} ({schema.kind}, {len(schema.fields)} fields)  {schema.file}:{schema.line}"
+                )
+            return
+
+        if args.architecture:
+            arch = svc.get_architecture(summary.analysis_id)
+            print(
+                f"Modules: {arch.modules_count}  Shared dependencies: {arch.shared_deps_count}"
+            )
+            by_id = {n.id: n for n in arch.nodes}
+            for edge in arch.edges:
+                src = by_id.get(edge.source)
+                dst = by_id.get(edge.target)
+                if src and dst:
+                    print(
+                        f"  {src.label} -> {dst.label} ({dst.kind}, {edge.weight} route(s))"
+                    )
+            return
+
+        if args.usages is not None:
+            res = svc.find_symbol_usages(summary.analysis_id, args.usages)
+            if not res.usages:
+                print(f"No routes use '{res.symbol}'.")
+                return
+            for item in res.usages:
+                print(
+                    f"{item.method:<7} {item.path}  [{item.relation}] ({item.handler_name})"
                 )
             return
 

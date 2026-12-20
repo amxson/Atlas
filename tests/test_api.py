@@ -416,6 +416,25 @@ def test_route_compare_endpoint():
     assert missing_route.status_code == 404
 
 
+def test_cli_architecture_and_usages(capsys):
+    from atlas.__main__ import main
+
+    with pytest.raises(SystemExit) as missing_exc:
+        main(["--architecture"])
+    assert missing_exc.value.code == 2
+
+    main(["--dir", str(FIXTURE_DIR), "--architecture"])
+    arch_out = capsys.readouterr().out
+    assert "Modules:" in arch_out
+    assert "get_db" in arch_out
+    assert "->" in arch_out
+
+    main(["--dir", str(FIXTURE_DIR), "--usages", "get_db"])
+    usages_out = capsys.readouterr().out
+    assert "[dependency]" in usages_out
+    assert "/api/v1/books/{book_id}" in usages_out
+
+
 
 
 
