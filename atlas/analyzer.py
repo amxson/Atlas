@@ -17,6 +17,7 @@ from atlas.models import (
     AppHook,
     GraphEdge,
     GraphNode,
+    RaisedError,
     RepoMetadata,
     RouteGraph,
     RouteParam,
@@ -2279,6 +2280,90 @@ class RepositoryAnalyzer:
                 )
             )
         return params
+
+    def extract_route_errors(
+        self, route_id: str, graph: RouteGraph
+    ) -> list[RaisedError]:
+        """Find HTTPException and WebSocketException raises across resolved graph nodes."""
+        entry = self.routes_by_id.get(route_id)
+        errors: list[RaisedError] = []
+        seen: set[tuple[str, int, str]] = set()
+
+        for node in graph.nodes:
+            if not node.resolved:
+                continue
+            fn: FunctionRecord | None = self.functions_by_qualname.get(node.qualname)
+            if fn is None and node.qualname in self.classes_by_qualname:
+                fn = self.classes_by_qualname[node.qualname].methods.get("__init__")
+            if fn is None and node.kind == "route" and entry is not None:
+                fn = entry.handler
+            if fn is None:
+                continue
+            mod = self.modules_by_name.get(fn.module)
+            str_consts = mod.string_consts if mod is not None else {}
+
+            for stmt in _iter_body_statements(fn.node.body):
+                if not isinstance(stmt, ast.Raise) or not isinstance(
+                    stmt.exc, ast.Call
+                ):
+                    continue
+                callee = _dotted_name(stmt.exc.func)
+                if not callee:
+                    continue
+                exc_name = callee.rsplit(".", 1)[-1]
+                if exc_name not in ("HTTPException", "WebSocketException"):
+                    continue
+
+                is_ws = exc_name == "WebSocketException"
+                code_expr: ast.expr | None = (
+                    stmt.exc.args[0] if len(stmt.exc.args) >= 1 else None
+                )
+                detail_expr: ast.expr | None = (
+                    stmt.exc.args[1] if len(stmt.exc.args) >= 2 else None
+                )
+                for kw in stmt.exc.keywords:
+                    if kw.arg in ("status_code", "code") and code_expr is None:
+                        code_expr = kw.value
+                    elif kw.arg in ("detail", "reason") and detail_expr is None:
+                        detail_expr = kw.value
+
+                status_code = (
+                    self._format_status_code(code_expr)
+                    if code_expr is not None
+                    else ("1008" if is_ws else "500")
+                ) or ("1008" if is_ws else "500")
+
+                detail_text: str | None = None
+                if detail_expr is not None:
+                    detail_text = (
+                        self._resolve_prefix_expr(mod, detail_expr)
+                        if mod is not None
+                        else _eval_str_expr(detail_expr, str_consts)
+                    )
+                    if detail_text is None:
+                        try:
+                            raw = ast.unparse(detail_expr).strip()
+                            detail_text = raw if len(raw) <= 80 else raw[:77] + "..."
+                        except Exception:
+                            detail_text = None
+
+                dedupe_key = (fn.file, stmt.lineno, status_code)
+                if dedupe_key in seen:
+                    continue
+                seen.add(dedupe_key)
+                errors.append(
+                    RaisedError(
+                        status_code=status_code,
+                        detail=detail_text,
+                        file=fn.file,
+                        line=stmt.lineno,
+                        in_symbol=node.label,
+                        github_url=self.github_line_url(fn.file, stmt.lineno),
+                        snippet=self.make_snippet(fn.file, stmt.lineno),
+                    )
+                )
+
+        return errors
 
     def build_route_graph(
         self, route_id: str, max_depth: int = 4, max_nodes: int = 28

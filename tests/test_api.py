@@ -85,6 +85,7 @@ def test_analyze_and_route_detail_flow():
     assert param_sources["book_id"] == "path"
     assert param_sources["db"] == "depends"
     assert param_sources["key"] == "depends"
+    assert any("404" in err["status_code"] for err in detail["errors"])
 
 
 def test_api_error_responses():

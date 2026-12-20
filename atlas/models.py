@@ -135,6 +135,18 @@ class RouteParam(BaseModel):
     default: str | None = None
 
 
+class RaisedError(BaseModel):
+    """An HTTPException or WebSocketException raised within a route call graph."""
+
+    status_code: str
+    detail: str | None = None
+    file: str
+    line: int
+    in_symbol: str
+    github_url: str | None = None
+    snippet: SourceSnippet | None = None
+
+
 class RouteDetail(BaseModel):
     """Full payload returned when a user selects a route."""
 
@@ -142,6 +154,7 @@ class RouteDetail(BaseModel):
     graph: RouteGraph
     lesson: list[LessonStep]
     params: list[RouteParam] = Field(default_factory=list)
+    errors: list[RaisedError] = Field(default_factory=list)
 
 
 class AppHook(BaseModel):

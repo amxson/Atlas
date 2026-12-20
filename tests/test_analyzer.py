@@ -1142,6 +1142,65 @@ def health():
     assert ("lifespan", "close_cache", "shutdown") in hooks
 
 
+def test_extracts_raised_http_and_websocket_exceptions():
+    files = {
+        "errors.py": """
+NOT_FOUND_MSG = "Article missing"
+""",
+        "deps.py": """
+from fastapi import HTTPException, status
+
+
+def require_admin(is_admin: bool = False):
+    if not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin only",
+        )
+    return True
+""",
+        "main.py": """
+from fastapi import Depends, FastAPI, HTTPException, WebSocketException
+from deps import require_admin
+from errors import NOT_FOUND_MSG
+
+app = FastAPI()
+
+
+@app.delete("/articles/{slug}")
+def delete_article(slug: str, _admin=Depends(require_admin)):
+    if not slug:
+        raise HTTPException(404, detail=NOT_FOUND_MSG)
+    return {"deleted": slug}
+
+
+@app.websocket("/ws/chat")
+async def chat_ws():
+    raise WebSocketException(code=1008, reason="Unauthorized socket")
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("errors-id")
+    del_route = next(r for r in summary.routes if r.method == "DELETE")
+    del_graph = analyzer.build_route_graph(del_route.id)
+    del_errors = analyzer.extract_route_errors(del_route.id, del_graph)
+
+    assert len(del_errors) == 2
+    by_code = {e.status_code: e for e in del_errors}
+    assert by_code["404"].detail == "Article missing"
+    assert by_code["404"].in_symbol == "DELETE /articles/{slug}"
+    assert by_code["404"].snippet is not None
+    assert by_code["status.HTTP_403_FORBIDDEN"].detail == "Admin only"
+    assert by_code["status.HTTP_403_FORBIDDEN"].in_symbol == "require_admin"
+
+    ws_route = next(r for r in summary.routes if r.method == "WS")
+    ws_graph = analyzer.build_route_graph(ws_route.id)
+    ws_errors = analyzer.extract_route_errors(ws_route.id, ws_graph)
+    assert len(ws_errors) == 1
+    assert ws_errors[0].status_code == "1008"
+    assert ws_errors[0].detail == "Unauthorized socket"
+
+
 
 
 
