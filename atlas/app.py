@@ -16,6 +16,7 @@ from atlas.models import (
     RepoArchitecture,
     RepoOverview,
     RepoSchemasResponse,
+    RouteComparison,
     RouteDetail,
     RouteSearchResponse,
     SymbolUsagesResponse,
@@ -113,6 +114,15 @@ def create_app(
     )
     async def repo_architecture(analysis_id: str) -> RepoArchitecture:
         return svc.get_architecture(analysis_id)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/compare",
+        response_model=RouteComparison,
+    )
+    async def compare_routes(
+        analysis_id: str, left: str, right: str
+    ) -> RouteComparison:
+        return svc.compare_routes(analysis_id, left, right)
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

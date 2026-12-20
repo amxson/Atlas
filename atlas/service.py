@@ -30,6 +30,7 @@ from atlas.models import (
     RepoMetadata,
     RepoOverview,
     RepoSchemasResponse,
+    RouteComparison,
     RouteDetail,
     RouteGraph,
     RouteSearchMatch,
@@ -435,4 +436,61 @@ class AnalysisService:
             edges=edges,
             modules_count=len(module_counts),
             shared_deps_count=shared_deps_count,
+        )
+
+    def compare_routes(
+        self, analysis_id: str, left_id: str, right_id: str
+    ) -> RouteComparison:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+
+        left_entry = cached.analyzer.routes_by_id.get(left_id)
+        right_entry = cached.analyzer.routes_by_id.get(right_id)
+        if left_entry is None or right_entry is None:
+            raise RepoNotFoundError("One or both routes were not found in this analysis.")
+
+        left_graph = self._get_or_build_graph(cached, left_id)
+        right_graph = self._get_or_build_graph(cached, right_id)
+
+        left_deps = {
+            n.label for n in left_graph.nodes if n.resolved and n.kind == "dependency"
+        }
+        right_deps = {
+            n.label for n in right_graph.nodes if n.resolved and n.kind == "dependency"
+        }
+        left_calls = {
+            n.label
+            for n in left_graph.nodes
+            if n.resolved and n.kind in ("function", "class")
+        }
+        right_calls = {
+            n.label
+            for n in right_graph.nodes
+            if n.resolved and n.kind in ("function", "class")
+        }
+        left_params = {
+            f"{p.name} ({p.source})"
+            for p in cached.analyzer.extract_route_params(left_id)
+        }
+        right_params = {
+            f"{p.name} ({p.source})"
+            for p in cached.analyzer.extract_route_params(right_id)
+        }
+
+        return RouteComparison(
+            left=left_entry.summary,
+            right=right_entry.summary,
+            shared_dependencies=sorted(left_deps & right_deps),
+            left_only_dependencies=sorted(left_deps - right_deps),
+            right_only_dependencies=sorted(right_deps - left_deps),
+            shared_calls=sorted(left_calls & right_calls),
+            left_only_calls=sorted(left_calls - right_calls),
+            right_only_calls=sorted(right_calls - left_calls),
+            shared_params=sorted(left_params & right_params),
+            left_only_params=sorted(left_params - right_params),
+            right_only_params=sorted(right_params - left_params),
         )

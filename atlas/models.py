@@ -299,3 +299,19 @@ class RepoArchitecture(BaseModel):
     edges: list[ArchitectureEdge] = Field(default_factory=list)
     modules_count: int = 0
     shared_deps_count: int = 0
+
+
+class RouteComparison(BaseModel):
+    """Side-by-side comparison of dependencies, calls, and parameters between two routes."""
+
+    left: RouteSummary
+    right: RouteSummary
+    shared_dependencies: list[str] = Field(default_factory=list)
+    left_only_dependencies: list[str] = Field(default_factory=list)
+    right_only_dependencies: list[str] = Field(default_factory=list)
+    shared_calls: list[str] = Field(default_factory=list)
+    left_only_calls: list[str] = Field(default_factory=list)
+    right_only_calls: list[str] = Field(default_factory=list)
+    shared_params: list[str] = Field(default_factory=list)
+    left_only_params: list[str] = Field(default_factory=list)
+    right_only_params: list[str] = Field(default_factory=list)

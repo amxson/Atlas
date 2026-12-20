@@ -389,6 +389,33 @@ def test_repo_architecture_endpoint():
     assert missing.status_code == 404
 
 
+def test_route_compare_endpoint():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+    local = client.get("/api/local").json()
+    aid = local["analysis_id"]
+    routes = local["routes"]
+    left = next(r for r in routes if r["path"] == "/api/v1/books/{book_id}")
+    right = next(r for r in routes if r["method"] == "POST")
+
+    res = client.get(
+        f"/api/analyses/{aid}/compare",
+        params={"left": left["id"], "right": right["id"]},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["left"]["id"] == left["id"]
+    assert data["right"]["id"] == right["id"]
+    assert "get_db" in data["shared_dependencies"]
+    assert "book_id (path)" in data["left_only_params"]
+
+    missing_route = client.get(
+        f"/api/analyses/{aid}/compare",
+        params={"left": left["id"], "right": "bad-route"},
+    )
+    assert missing_route.status_code == 404
+
+
 
 
 
