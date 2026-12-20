@@ -1093,7 +1093,10 @@ class RepositoryAnalyzer:
         call: ast.Call,
         scope_var_types: dict[str, str] | None = None,
     ) -> None:
-        if not isinstance(call.func, ast.Attribute) or call.func.attr != "include_router":
+        if not isinstance(call.func, ast.Attribute) or call.func.attr not in (
+            "include_router",
+            "register_blueprint",
+        ):
             return
         if not isinstance(call.func.value, ast.Name):
             return
@@ -1104,9 +1107,9 @@ class RepositoryAnalyzer:
         tags: list[str] = []
         deps: list[tuple[str, ast.expr, int]] = []
         for kw in call.keywords:
-            if kw.arg == "router" and router_expr is None:
+            if kw.arg in ("router", "blueprint") and router_expr is None:
                 router_expr = kw.value
-            elif kw.arg == "prefix":
+            elif kw.arg in ("prefix", "url_prefix"):
                 prefix_expr = kw.value
                 val = _eval_str_expr(kw.value, mod.string_consts)
                 if val is not None:
@@ -1180,22 +1183,33 @@ class RepositoryAnalyzer:
         if not isinstance(call.func, ast.Attribute) or call.func.attr not in (
             "add_api_route",
             "add_api_websocket_route",
+            "add_url_rule",
         ):
             return
         is_websocket = call.func.attr == "add_api_websocket_route"
+        is_flask_rule = call.func.attr == "add_url_rule"
         target_var = _dotted_name(call.func.value)
         if not target_var:
             return
         is_known_target = (
             target_var in mod.fastapi_vars
             or target_var in mod.router_vars
+            or target_var in mod.flask_vars
+            or target_var in mod.blueprint_vars
             or any("fastapi" in imp for imp in mod.imports.values())
+            or (is_flask_rule and any("flask" in imp for imp in mod.imports.values()))
         )
         if not is_known_target:
             return
 
         path_expr: ast.expr | None = call.args[0] if len(call.args) >= 1 else None
-        endpoint_expr: ast.expr | None = call.args[1] if len(call.args) >= 2 else None
+        if is_flask_rule:
+            # Flask signature: add_url_rule(rule, endpoint=None, view_func=None, ...)
+            endpoint_expr: ast.expr | None = (
+                call.args[2] if len(call.args) >= 3 else None
+            )
+        else:
+            endpoint_expr = call.args[1] if len(call.args) >= 2 else None
         methods: list[str] = []
         tags: list[str] = []
         deps: list[tuple[str, ast.expr, int]] = []
@@ -1206,10 +1220,13 @@ class RepositoryAnalyzer:
         deprecated = False
 
         for kw in call.keywords:
-            if kw.arg == "path" and path_expr is None:
+            if kw.arg in ("path", "rule") and path_expr is None:
                 path_expr = kw.value
-            elif kw.arg == "endpoint" and endpoint_expr is None:
-                endpoint_expr = kw.value
+            elif kw.arg in ("endpoint", "view_func") and not (
+                is_flask_rule and kw.arg == "endpoint"
+            ):
+                if endpoint_expr is None:
+                    endpoint_expr = kw.value
             elif kw.arg == "methods" and not is_websocket:
                 methods = [m.upper() for m in _eval_str_list(kw.value, mod.string_consts)]
             elif kw.arg == "tags":
@@ -1249,6 +1266,7 @@ class RepositoryAnalyzer:
                 status_code=status_code,
                 explicit_summary=explicit_summary,
                 deprecated=deprecated,
+                framework="flask" if is_flask_rule else "fastapi",
             )
         )
 

@@ -1393,6 +1393,62 @@ def list_items():
     assert ("POST", "/submit") in pairs
 
 
+def test_resolves_flask_fixture_blueprints_nested_and_add_url_rule():
+    flask_dir = Path(__file__).parent / "fixtures" / "flask_notes_api"
+    fixture_files = {
+        p.relative_to(flask_dir).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted(flask_dir.rglob("*.py"))
+    }
+    analyzer = RepositoryAnalyzer(fixture_files, _github_meta())
+    summary = analyzer.build_summary("flask-fixture-id")
+    assert summary.frameworks == ["flask"]
+    pairs = {(r.method, r.path) for r in summary.routes}
+    assert pairs == {
+        ("GET", "/health"),
+        ("GET", "/info"),
+        ("HEAD", "/info"),
+        ("GET", "/api/notes"),
+        ("POST", "/api/notes"),
+        ("GET", "/api/notes/<int:note_id>"),
+        ("DELETE", "/api/notes/<int:note_id>"),
+    }
+    post_note = next(r for r in summary.routes if (r.method, r.path) == ("POST", "/api/notes"))
+    assert post_note.prefix_chain == ["/api", "/notes"]
+    graph = analyzer.build_route_graph(post_note.id)
+    labels = {n.label for n in graph.nodes}
+    assert "create_note_record" in labels
+    assert "normalize_title" in labels
+
+    # Nested blueprint + add_url_rule check
+    nested_files = {
+        "app.py": """
+from flask import Blueprint, Flask
+
+app = Flask(__name__)
+parent_bp = Blueprint("parent", __name__, url_prefix="/v2")
+child_bp = Blueprint("child", __name__, url_prefix="/admin")
+
+
+def metrics():
+    return {"ok": True}
+
+
+@child_bp.get("/stats")
+def stats():
+    return {"count": 1}
+
+
+parent_bp.register_blueprint(child_bp)
+app.register_blueprint(parent_bp)
+app.add_url_rule("/metrics", "metrics_ep", metrics, methods=["GET"])
+""",
+    }
+    nested_summary = RepositoryAnalyzer(nested_files, _github_meta()).build_summary("nested-bp")
+    nested_pairs = {(r.method, r.path) for r in nested_summary.routes}
+    assert ("GET", "/v2/admin/stats") in nested_pairs
+    assert ("GET", "/metrics") in nested_pairs
+
+
 
 
 
