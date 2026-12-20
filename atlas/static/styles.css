@@ -527,6 +527,19 @@ button:disabled {
   min-height: calc(100vh - 116px);
 }
 
+.workspace.is-graph-focused {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workspace.is-graph-focused .routes-panel,
+.workspace.is-graph-focused .lesson-panel {
+  display: none;
+}
+
+.workspace.is-graph-focused .graph-svg-wrap {
+  min-height: 62vh;
+}
+
 .panel {
   background: var(--surface);
   border: 1px solid var(--border-strong);

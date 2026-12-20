@@ -93,6 +93,7 @@ const els = {
   compareLeftLabel: document.getElementById("compare-left-label"),
   compareSelect: document.getElementById("compare-select"),
   compareResults: document.getElementById("compare-results"),
+  graphFocusBtn: document.getElementById("graph-focus-btn"),
   graphFilterBar: document.getElementById("graph-filter-bar"),
   graphSearchInput: document.getElementById("graph-search-input"),
   graphSearchCount: document.getElementById("graph-search-count"),
@@ -148,6 +149,7 @@ const state = {
   overviewCache: new Map(),
   archCache: new Map(),
   overviewTab: "summary",
+  graphFocused: false,
   usagesCache: new Map(),
   usagesSeq: 0,
   visibleRoutes: [],
@@ -2149,6 +2151,27 @@ if (els.compareModal) {
   });
 }
 
+function setGraphFocused(focused) {
+  state.graphFocused = Boolean(focused);
+  if (els.workspace) {
+    els.workspace.classList.toggle("is-graph-focused", state.graphFocused);
+  }
+  if (els.graphFocusBtn) {
+    els.graphFocusBtn.classList.toggle("is-active", state.graphFocused);
+    els.graphFocusBtn.setAttribute("aria-pressed", String(state.graphFocused));
+    els.graphFocusBtn.textContent = state.graphFocused ? "Exit focus" : "Focus";
+  }
+  if (state.routeDetail) {
+    window.setTimeout(() => renderer.fitToContainer(), 40);
+  }
+}
+
+if (els.graphFocusBtn) {
+  els.graphFocusBtn.addEventListener("click", () => {
+    setGraphFocused(!state.graphFocused);
+  });
+}
+
 function setShortcutsOpen(open) {
   els.shortcutsModal.hidden = !open;
   els.shortcutsBtn.setAttribute("aria-expanded", String(open));
@@ -2185,6 +2208,12 @@ document.addEventListener("keydown", (e) => {
   if (!els.shortcutsModal.hidden && e.key === "Escape") {
     e.preventDefault();
     setShortcutsOpen(false);
+    return;
+  }
+
+  if (state.graphFocused && e.key === "Escape") {
+    e.preventDefault();
+    setGraphFocused(false);
     return;
   }
 
@@ -2225,6 +2254,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "f" && state.routeDetail) {
     e.preventDefault();
     renderer.fitToContainer();
+    return;
+  }
+
+  if (e.key === "z" && state.routeDetail) {
+    e.preventDefault();
+    setGraphFocused(!state.graphFocused);
     return;
   }
 
