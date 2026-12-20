@@ -95,6 +95,46 @@ def test_fetch_rejects_private_and_missing_and_timeout_and_rate_limit():
             fetch_public_repo(parse_github_url("https://github.com/a/b"), client=client)
 
 
+def test_fetch_uses_optional_github_token_header_and_env(monkeypatch):
+    seen_headers: list[str | None] = []
+    zip_bytes = _make_zip_bytes({"app/main.py": "from fastapi import FastAPI\napp = FastAPI()\n"})
+
+    def private_handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append(request.headers.get("authorization"))
+        if "api.github.com" in str(request.url):
+            return httpx.Response(200, json={"private": True, "default_branch": "main"})
+        return httpx.Response(200, content=zip_bytes)
+
+    with httpx.Client(transport=httpx.MockTransport(private_handler)) as client:
+        snap = fetch_public_repo(
+            parse_github_url("https://github.com/a/priv"),
+            client=client,
+            token="tok_example_123",
+        )
+        assert "app/main.py" in snap.files
+        assert seen_headers == ["Bearer tok_example_123", "Bearer tok_example_123"]
+
+    seen_headers.clear()
+    monkeypatch.setenv("ATLAS_GITHUB_TOKEN", "env_tok_456")
+    with httpx.Client(transport=httpx.MockTransport(private_handler)) as client:
+        snap = fetch_public_repo(
+            parse_github_url("https://github.com/a/priv"),
+            client=client,
+        )
+        assert "app/main.py" in snap.files
+        assert seen_headers == ["Bearer env_tok_456", "Bearer env_tok_456"]
+
+    seen_headers.clear()
+    monkeypatch.delenv("ATLAS_GITHUB_TOKEN", raising=False)
+    with httpx.Client(transport=httpx.MockTransport(private_handler)) as client:
+        with pytest.raises(RepoNotFoundError):
+            fetch_public_repo(
+                parse_github_url("https://github.com/a/priv"),
+                client=client,
+            )
+        assert seen_headers == [None]
+
+
 def test_fetch_rejects_oversized_archive():
     def big_handler(request: httpx.Request) -> httpx.Response:
         if "api.github.com" in str(request.url):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import io
+import os
 import posixpath
 import re
 from urllib.parse import urlparse
@@ -173,12 +174,17 @@ def parse_github_url(raw_url: str) -> GitHubTarget:
 
 
 def _download_zip_bytes(
-    client: httpx.Client, url: str, max_bytes: int = MAX_ARCHIVE_BYTES
+    client: httpx.Client,
+    url: str,
+    max_bytes: int = MAX_ARCHIVE_BYTES,
+    headers: dict[str, str] | None = None,
 ) -> bytes:
     buf = io.BytesIO()
     total = 0
     try:
-        with client.stream("GET", url, follow_redirects=True) as resp:
+        with client.stream(
+            "GET", url, follow_redirects=True, headers=headers
+        ) as resp:
             if resp.status_code == 404:
                 raise RepoNotFoundError(
                     "Repository or branch not found (private repositories are not accessible)."
@@ -309,17 +315,26 @@ def extract_python_files_from_zip(
 
 
 def fetch_public_repo(
-    target: GitHubTarget, client: httpx.Client | None = None
+    target: GitHubTarget,
+    client: httpx.Client | None = None,
+    token: str | None = None,
 ) -> RepoSnapshot:
-    """Confirm repo is public and fetch bounded `.py` source files in memory."""
+    """Confirm repo access and fetch bounded `.py` source files in memory."""
+    raw_token = token if token is not None else os.environ.get("ATLAS_GITHUB_TOKEN")
+    resolved_token = raw_token.strip() if raw_token and raw_token.strip() else None
+    auth_headers = (
+        {"Authorization": f"Bearer {resolved_token}"} if resolved_token else None
+    )
+
     owns_client = client is None
     if client is None:
+        base_headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Atlas-FastAPI-Explorer/0.1",
+        }
         client = httpx.Client(
             timeout=DEFAULT_TIMEOUT,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "Atlas-FastAPI-Explorer/0.1",
-            },
+            headers=base_headers,
         )
 
     try:
@@ -329,7 +344,9 @@ def fetch_public_repo(
         if ref is None:
             api_url = f"https://api.github.com/repos/{target.owner}/{target.repo}"
             try:
-                meta_resp = client.get(api_url, follow_redirects=True)
+                meta_resp = client.get(
+                    api_url, follow_redirects=True, headers=auth_headers
+                )
             except httpx.TimeoutException as exc:
                 raise UpstreamTimeoutError(
                     "Timed out checking repository metadata on GitHub."
@@ -349,7 +366,7 @@ def fetch_public_repo(
                 )
             else:
                 data = meta_resp.json()
-                if data.get("private") is True:
+                if data.get("private") is True and not resolved_token:
                     raise RepoNotFoundError(
                         "Repository is private. Atlas only analyzes public GitHub repositories."
                     )
@@ -372,7 +389,9 @@ def fetch_public_repo(
             last_not_found: RepoNotFoundError | None = None
             for zip_url in zip_urls:
                 try:
-                    archive_bytes = _download_zip_bytes(client, zip_url)
+                    archive_bytes = _download_zip_bytes(
+                        client, zip_url, headers=auth_headers
+                    )
                     chosen_ref = candidate
                     last_not_found = None
                     break

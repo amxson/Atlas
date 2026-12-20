@@ -37,6 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bind port (default: ATLAS_PORT or 8000).",
     )
     parser.add_argument(
+        "--token",
+        type=str,
+        default=None,
+        help="Optional GitHub token (defaults to ATLAS_GITHUB_TOKEN env var) for higher rate limits or private repos.",
+    )
+    parser.add_argument(
         "--list-routes",
         action="store_true",
         help="Print discovered routes for --dir and exit without starting the server.",
@@ -92,6 +98,8 @@ def _find_matching_route(routes, raw_query: str):
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
+    if args.token is not None and args.token.strip():
+        os.environ["ATLAS_GITHUB_TOKEN"] = args.token.strip()
     headless = (
         args.list_routes
         or args.list_schemas
