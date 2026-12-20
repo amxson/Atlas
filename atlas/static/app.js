@@ -45,6 +45,8 @@ const els = {
   overviewCoverage: document.getElementById("overview-coverage"),
   overviewDeps: document.getElementById("overview-deps"),
   overviewSchemas: document.getElementById("overview-schemas"),
+  overviewArchMeta: document.getElementById("overview-arch-meta"),
+  overviewArchWrap: document.getElementById("overview-arch-wrap"),
   hooksBox: document.getElementById("hooks-box"),
   hooksSummary: document.getElementById("hooks-summary"),
   hooksList: document.getElementById("hooks-list"),
@@ -136,6 +138,8 @@ const state = {
   currentLocation: "",
   currentGithubUrl: "",
   overviewCache: new Map(),
+  archCache: new Map(),
+  overviewTab: "summary",
   usagesCache: new Map(),
   usagesSeq: 0,
   visibleRoutes: [],
@@ -1506,11 +1510,242 @@ if (els.snippetTabTarget) {
   });
 }
 
+function setOverviewTab(tab) {
+  state.overviewTab = tab || "summary";
+  for (const btn of document.querySelectorAll("[data-overview-tab]")) {
+    const active = btn.dataset.overviewTab === state.overviewTab;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  }
+  for (const panel of document.querySelectorAll("[data-overview-panel]")) {
+    panel.hidden = panel.dataset.overviewPanel !== state.overviewTab;
+  }
+  if (state.overviewTab === "architecture") {
+    loadAndRenderArchitecture();
+  }
+}
+
+function renderArchitectureMap(data) {
+  const wrap = els.overviewArchWrap;
+  const meta = els.overviewArchMeta;
+  if (!wrap || !meta) return;
+  wrap.innerHTML = "";
+
+  const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
+  const edges = Array.isArray(data?.edges) ? data.edges : [];
+  const modules = nodes.filter((n) => n.kind === "module");
+  const targets = nodes.filter((n) => n.kind !== "module");
+  meta.textContent = `${data?.modules_count || modules.length} module(s) · ${data?.shared_deps_count || 0} shared dependenc${data?.shared_deps_count === 1 ? "y" : "ies"} · click a target to filter routes`;
+
+  if (modules.length === 0 || targets.length === 0) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.style.padding = "16px";
+    p.textContent = "Not enough cross-route links to render a topology map.";
+    wrap.appendChild(p);
+    return;
+  }
+
+  const NS = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs = {}, text = null) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, String(v));
+    }
+    if (text !== null) el.textContent = text;
+    return el;
+  };
+
+  const width = 660;
+  const boxH = 34;
+  const gapY = 10;
+  const padY = 18;
+  const maxRows = Math.max(modules.length, targets.length);
+  const height = Math.max(180, padY * 2 + maxRows * boxH + (maxRows - 1) * gapY);
+  const leftX = 16;
+  const rightX = 404;
+  const boxW = 240;
+
+  const pos = new Map();
+  const colTop = (count) => {
+    const used = count * boxH + Math.max(0, count - 1) * gapY;
+    return Math.max(padY, (height - used) / 2);
+  };
+  modules.forEach((m, idx) => {
+    pos.set(m.id, { x: leftX, y: colTop(modules.length) + idx * (boxH + gapY) });
+  });
+  targets.forEach((t, idx) => {
+    pos.set(t.id, { x: rightX, y: colTop(targets.length) + idx * (boxH + gapY) });
+  });
+
+  const svg = svgEl("svg", {
+    class: "arch-svg",
+    viewBox: `0 0 ${width} ${height}`,
+    role: "img",
+    "aria-label": "Module to shared dependency topology",
+  });
+
+  const maxWeight = Math.max(1, ...edges.map((e) => Number(e.weight) || 1));
+  for (const edge of edges) {
+    const s = pos.get(edge.source);
+    const t = pos.get(edge.target);
+    if (!s || !t) continue;
+    const x1 = s.x + boxW;
+    const y1 = s.y + boxH / 2;
+    const x2 = t.x;
+    const y2 = t.y + boxH / 2;
+    const dx = (x2 - x1) * 0.45;
+    const sw = 1.1 + ((Number(edge.weight) || 1) / maxWeight) * 2.4;
+    svg.appendChild(
+      svgEl("path", {
+        d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`,
+        fill: "none",
+        stroke: "#0f766e",
+        "stroke-opacity": "0.52",
+        "stroke-width": sw.toFixed(1),
+      })
+    );
+  }
+
+  const shortLabel = (str, max) =>
+    str && str.length > max ? `…${str.slice(-(max - 1))}` : str || "";
+
+  for (const m of modules) {
+    const p = pos.get(m.id);
+    const g = svgEl("g", { transform: `translate(${p.x}, ${p.y})` });
+    g.appendChild(
+      svgEl("rect", {
+        width: boxW,
+        height: boxH,
+        rx: 5,
+        fill: "#fff3ed",
+        stroke: "#c2410c",
+        "stroke-width": 1.3,
+      })
+    );
+    g.appendChild(
+      svgEl(
+        "text",
+        { x: 10, y: 21, "font-size": 10.5, "font-family": "var(--mono)", fill: "#181615" },
+        shortLabel(m.label, 25)
+      )
+    );
+    g.appendChild(
+      svgEl(
+        "text",
+        {
+          x: boxW - 10,
+          y: 21,
+          "text-anchor": "end",
+          "font-size": 10,
+          "font-weight": 700,
+          "font-family": "var(--mono)",
+          fill: "#c2410c",
+        },
+        `${m.count}`
+      )
+    );
+    svg.appendChild(g);
+  }
+
+  for (const t of targets) {
+    const p = pos.get(t.id);
+    const isDep = t.kind === "dependency";
+    const g = svgEl("g", {
+      class: "arch-node-clickable",
+      transform: `translate(${p.x}, ${p.y})`,
+      tabindex: "0",
+      role: "button",
+    });
+    g.appendChild(
+      svgEl("rect", {
+        width: boxW,
+        height: boxH,
+        rx: 5,
+        fill: isDep ? "#eefaf7" : "#fffdf9",
+        stroke: isDep ? "#0f766e" : "#64748b",
+        "stroke-width": 1.3,
+      })
+    );
+    g.appendChild(
+      svgEl(
+        "text",
+        { x: 10, y: 21, "font-size": 10.5, "font-family": "var(--mono)", fill: "#181615" },
+        shortLabel(t.label, 24)
+      )
+    );
+    g.appendChild(
+      svgEl(
+        "text",
+        {
+          x: boxW - 10,
+          y: 21,
+          "text-anchor": "end",
+          "font-size": 10,
+          "font-weight": 700,
+          "font-family": "var(--mono)",
+          fill: isDep ? "#0f766e" : "#475569",
+        },
+        `${t.count}r`
+      )
+    );
+    const activate = () => {
+      setOverviewOpen(false);
+      if (!state.deepSearch && els.routeDeepBtn) {
+        state.deepSearch = true;
+        els.routeDeepBtn.classList.add("is-active");
+        els.routeDeepBtn.setAttribute("aria-pressed", "true");
+      }
+      state.methodFilter = "ALL";
+      renderMethodFilterBar();
+      els.routeFilter.value = t.label;
+      handleRouteFilterChanged({ immediate: true });
+      if (window.innerWidth <= 860) {
+        setMobileTab("routes");
+      }
+    };
+    g.addEventListener("click", activate);
+    g.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activate();
+      }
+    });
+    svg.appendChild(g);
+  }
+
+  wrap.appendChild(svg);
+}
+
+async function loadAndRenderArchitecture() {
+  const aid = state.analysis?.analysis_id;
+  if (!aid) return;
+  if (state.archCache.has(aid)) {
+    renderArchitectureMap(state.archCache.get(aid));
+    return;
+  }
+  if (els.overviewArchWrap) {
+    els.overviewArchWrap.innerHTML = '<p class="muted" style="padding:16px">Loading architecture…</p>';
+  }
+  try {
+    const res = await fetch(`/api/analyses/${encodeURIComponent(aid)}/architecture`);
+    if (!res.ok) return;
+    const data = await res.json();
+    state.archCache.set(aid, data);
+    renderArchitectureMap(data);
+  } catch {
+    if (els.overviewArchWrap) {
+      els.overviewArchWrap.innerHTML = '<p class="muted" style="padding:16px">Could not load architecture map.</p>';
+    }
+  }
+}
+
 function setOverviewOpen(open) {
   if (!els.overviewModal || !els.overviewBtn) return;
   els.overviewModal.hidden = !open;
   els.overviewBtn.setAttribute("aria-expanded", String(open));
   if (open) {
+    setOverviewTab(state.overviewTab || "summary");
     els.overviewClose?.focus();
     loadAndRenderOverview();
   }
@@ -1695,6 +1930,11 @@ if (els.overviewBtn) {
 }
 if (els.overviewClose) {
   els.overviewClose.addEventListener("click", () => setOverviewOpen(false));
+}
+for (const btn of document.querySelectorAll("[data-overview-tab]")) {
+  btn.addEventListener("click", () => {
+    setOverviewTab(btn.dataset.overviewTab || "summary");
+  });
 }
 if (els.overviewModal) {
   els.overviewModal.addEventListener("click", (e) => {

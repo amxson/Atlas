@@ -377,22 +377,41 @@
             Close
           </button>
         </div>
+        <div class="overview-tabs" role="tablist" aria-label="Overview sections">
+          <button type="button" role="tab" class="overview-tab-btn is-active" data-overview-tab="summary" aria-selected="true">
+            Summary
+          </button>
+          <button type="button" role="tab" class="overview-tab-btn" data-overview-tab="architecture" aria-selected="false">
+            Architecture
+          </button>
+          <button type="button" role="tab" class="overview-tab-btn" data-overview-tab="schemas" aria-selected="false">
+            Schemas
+          </button>
+        </div>
         <div id="overview-body" class="overview-body">
-          <div class="overview-section">
-            <h3>Methods</h3>
-            <div id="overview-methods" class="overview-methods"></div>
+          <div id="overview-panel-summary" class="overview-tab-panel" data-overview-panel="summary">
+            <div class="overview-section">
+              <h3>Methods</h3>
+              <div id="overview-methods" class="overview-methods"></div>
+            </div>
+            <div class="overview-section">
+              <h3>Static Coverage</h3>
+              <div id="overview-coverage" class="overview-coverage"></div>
+            </div>
+            <div class="overview-section">
+              <h3>Shared Dependencies</h3>
+              <ul id="overview-deps" class="overview-deps"></ul>
+            </div>
           </div>
-          <div class="overview-section">
-            <h3>Static Coverage</h3>
-            <div id="overview-coverage" class="overview-coverage"></div>
+          <div id="overview-panel-architecture" class="overview-tab-panel" data-overview-panel="architecture" hidden>
+            <div id="overview-arch-meta" class="muted mono-meta"></div>
+            <div id="overview-arch-wrap" class="overview-arch-wrap"></div>
           </div>
-          <div class="overview-section">
-            <h3>Shared Dependencies</h3>
-            <ul id="overview-deps" class="overview-deps"></ul>
-          </div>
-          <div class="overview-section">
-            <h3>Schemas</h3>
-            <ul id="overview-schemas" class="overview-schemas"></ul>
+          <div id="overview-panel-schemas" class="overview-tab-panel" data-overview-panel="schemas" hidden>
+            <div class="overview-section">
+              <h3>Schemas</h3>
+              <ul id="overview-schemas" class="overview-schemas"></ul>
+            </div>
           </div>
         </div>
       </div>

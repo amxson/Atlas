@@ -1755,6 +1755,77 @@ button:disabled {
   transition: width 0.2s ease;
 }
 
+.overview-modal-card {
+  width: min(720px, calc(100vw - 24px));
+}
+
+.overview-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.overview-tab-btn {
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.overview-tab-btn:hover {
+  color: var(--text);
+  background: var(--bg);
+}
+
+.overview-tab-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-hover);
+}
+
+.overview-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.overview-tab-panel[hidden] {
+  display: none;
+}
+
+.overview-arch-wrap {
+  width: 100%;
+  min-height: 200px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.arch-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: 520px;
+}
+
+.arch-node-clickable {
+  cursor: pointer;
+}
+
+.arch-node-clickable:hover rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
 .overview-deps {
   list-style: none;
   margin: 0;
