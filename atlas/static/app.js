@@ -38,6 +38,7 @@ const els = {
   repoBar: document.getElementById("repo-bar"),
   repoLink: document.getElementById("repo-link"),
   repoRef: document.getElementById("repo-ref"),
+  repoFrameworks: document.getElementById("repo-frameworks"),
   repoStats: document.getElementById("repo-stats"),
   overviewBtn: document.getElementById("overview-btn"),
   overviewModal: document.getElementById("overview-modal"),
@@ -1223,6 +1224,18 @@ async function applyAnalysisSummary(
   }
   els.repoLink.textContent = `${data.repo.owner}/${data.repo.repo}`;
   els.repoRef.textContent = `@ ${data.repo.ref}`;
+  if (els.repoFrameworks) {
+    els.repoFrameworks.innerHTML = "";
+    const fws = Array.isArray(data.frameworks) ? data.frameworks : [];
+    for (const fw of fws) {
+      const pill = document.createElement("span");
+      const key = String(fw || "").toLowerCase();
+      pill.className = `fw-pill fw-${key}`;
+      pill.textContent = key === "fastapi" ? "FastAPI" : key === "flask" ? "Flask" : fw;
+      els.repoFrameworks.appendChild(pill);
+    }
+    els.repoFrameworks.hidden = fws.length === 0;
+  }
   els.repoStats.textContent = `${data.stats.files_parsed} Python files parsed · ${data.stats.routes_found} routes found`;
 
   if (els.hooksBox && els.hooksSummary && els.hooksList) {
@@ -1830,6 +1843,14 @@ function renderOverview(data) {
     hooksChip.className = "overview-method-chip";
     hooksChip.textContent = `${data.hooks_count || 0} hook(s)`;
     els.overviewMethods.appendChild(hooksChip);
+    const fws = Array.isArray(state.analysis?.frameworks) ? state.analysis.frameworks : [];
+    for (const fw of fws) {
+      const key = String(fw || "").toLowerCase();
+      const fwPill = document.createElement("span");
+      fwPill.className = `fw-pill fw-${key}`;
+      fwPill.textContent = key === "fastapi" ? "FastAPI" : key === "flask" ? "Flask" : fw;
+      els.overviewMethods.appendChild(fwPill);
+    }
   }
 
   if (els.overviewCoverage) {

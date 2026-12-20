@@ -271,6 +271,38 @@ button:disabled {
   gap: 8px;
 }
 
+.repo-frameworks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fw-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.fw-pill.fw-fastapi {
+  background: var(--teal-soft);
+  border-color: #99f6e4;
+  color: var(--teal);
+}
+
+.fw-pill.fw-flask {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
 .repo-meta a {
   font-family: var(--mono);
   font-weight: 700;

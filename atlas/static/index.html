@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Atlas — FastAPI Route &amp; Call Graph Explorer</title>
+    <title>Atlas — FastAPI &amp; Flask Route Call Graph Explorer</title>
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
@@ -22,7 +22,7 @@
             <h1>Atlas</h1>
             <span class="brand-tag">STATIC AST</span>
           </div>
-          <p class="subtitle">FastAPI route &amp; call-graph cartography</p>
+          <p class="subtitle">FastAPI &amp; Flask route call-graph cartography</p>
         </div>
       </div>
 
@@ -75,6 +75,7 @@
       <div class="repo-meta">
         <a id="repo-link" href="#" target="_blank" rel="noopener noreferrer"></a>
         <span id="repo-ref" class="pill mono-pill"></span>
+        <span id="repo-frameworks" class="repo-frameworks" hidden></span>
         <span id="repo-stats" class="muted"></span>
       </div>
       <div class="repo-bar-right">
@@ -110,11 +111,11 @@
 
     <main id="empty-state" class="empty-state">
       <div class="empty-card">
-        <div class="empty-eyebrow">TEXT-ONLY FASTAPI INSPECTOR</div>
+        <div class="empty-eyebrow">TEXT-ONLY FASTAPI &amp; FLASK INSPECTOR</div>
         <h2>Map routes, dependencies, and call edges without executing a single line.</h2>
         <p class="empty-lead">
           Paste any public GitHub repository URL above. Atlas downloads a bounded source archive in
-          memory and traces how each FastAPI endpoint flows through dependencies and helpers.
+          memory and traces how each FastAPI or Flask endpoint flows through dependencies and helpers.
         </p>
         <div class="spec-grid">
           <div class="spec-cell">
