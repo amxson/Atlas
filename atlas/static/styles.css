@@ -920,6 +920,54 @@ button:disabled {
   color: var(--text);
 }
 
+.route-errors-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  padding: 5px 13px;
+  background: #fdf8f4;
+  border-bottom: 1px solid var(--border);
+}
+
+.error-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  line-height: 1.4;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error-chip:hover,
+.error-chip:focus-visible {
+  border-color: #dc2626;
+  background: #fee2e2;
+  outline: none;
+}
+
+.error-chip-code {
+  font-weight: 700;
+}
+
+.error-chip-detail {
+  color: #7f1d1d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
 .legend-strip {
   display: flex;
   flex-wrap: wrap;

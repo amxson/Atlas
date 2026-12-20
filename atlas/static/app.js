@@ -69,6 +69,7 @@ const els = {
   activePath: document.getElementById("active-path"),
   routeMetaStrip: document.getElementById("route-meta-strip"),
   routeParamsStrip: document.getElementById("route-params-strip"),
+  routeErrorsStrip: document.getElementById("route-errors-strip"),
   zoomOutBtn: document.getElementById("zoom-out-btn"),
   zoomInBtn: document.getElementById("zoom-in-btn"),
   zoomFitBtn: document.getElementById("zoom-fit-btn"),
@@ -826,6 +827,62 @@ function renderRouteParamsStrip(params) {
   strip.hidden = false;
 }
 
+function showRaisedErrorEvidence(err) {
+  renderer.clearSelection();
+  els.evidenceKind.textContent = "ERROR";
+  els.evidenceKind.className = "pill mono-pill is-unresolved";
+  els.evidenceTitle.textContent = `${err.status_code} · ${err.in_symbol}`;
+  els.evidenceMeta.textContent = `${err.file}:${err.line}`;
+  setEvidenceActions(err.file, err.line, err.github_url);
+  if (err.detail) {
+    els.evidenceReason.textContent = `Raises ${err.status_code}: ${err.detail}`;
+    els.evidenceReason.hidden = false;
+  } else {
+    els.evidenceReason.hidden = true;
+  }
+  renderCodeSnippet(els.evidenceCode, err.snippet);
+}
+
+function renderRouteErrorsStrip(errors) {
+  const strip = els.routeErrorsStrip;
+  if (!strip) return;
+  strip.innerHTML = "";
+  if (!Array.isArray(errors) || errors.length === 0) {
+    strip.hidden = true;
+    return;
+  }
+
+  const label = document.createElement("span");
+  label.className = "params-strip-label";
+  label.textContent = "errors";
+  strip.appendChild(label);
+
+  for (const err of errors) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "error-chip";
+
+    const codeEl = document.createElement("span");
+    codeEl.className = "error-chip-code";
+    const shortCode = String(err.status_code || "ERR").replace(/^status\.HTTP_/, "");
+    codeEl.textContent = shortCode;
+    btn.appendChild(codeEl);
+
+    if (err.detail) {
+      const detailEl = document.createElement("span");
+      detailEl.className = "error-chip-detail";
+      detailEl.textContent =
+        err.detail.length > 36 ? `${err.detail.slice(0, 35)}…` : err.detail;
+      btn.appendChild(detailEl);
+    }
+
+    btn.title = `${err.status_code} in ${err.in_symbol} (${err.file}:${err.line})${err.detail ? ` — ${err.detail}` : ""}`;
+    btn.addEventListener("click", () => showRaisedErrorEvidence(err));
+    strip.appendChild(btn);
+  }
+  strip.hidden = false;
+}
+
 function syncUrlHash() {
   if (!state.analysis || state.analysis.repo?.source_type !== "github" || !state.repoUrl) {
     return;
@@ -865,6 +922,7 @@ async function selectRoute(
     els.activePath.textContent = data.route.path;
     renderRouteMetaStrip(data.route, data.graph);
     renderRouteParamsStrip(data.params);
+    renderRouteErrorsStrip(data.errors);
 
     if (data.graph.truncated && data.graph.truncation_note) {
       els.graphTruncatedNote.textContent = data.graph.truncation_note;
