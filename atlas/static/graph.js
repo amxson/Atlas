@@ -36,6 +36,8 @@ export class GraphRenderer {
     this.orientation = "horizontal";
     this.selectedNodeId = null;
     this.selectedEdgeId = null;
+    this.searchActive = false;
+    this.searchMatchIds = new Set();
 
     this.scale = 1;
     this.tx = 0;
@@ -162,6 +164,12 @@ export class GraphRenderer {
   setSelection({ nodeId = null, edgeId = null }) {
     this.selectedNodeId = nodeId;
     this.selectedEdgeId = edgeId;
+    this._updateHighlights();
+  }
+
+  setSearchMatches(matchIds = [], active = false) {
+    this.searchActive = Boolean(active);
+    this.searchMatchIds = new Set(Array.isArray(matchIds) ? matchIds : []);
     this._updateHighlights();
   }
 
@@ -409,21 +417,41 @@ export class GraphRenderer {
       nodeId: this.selectedNodeId,
       edgeId: this.selectedEdgeId,
     });
+    const searchActive = this.searchActive;
     for (const el of this.nodesLayer.querySelectorAll(".graph-node")) {
       const nid = el.getAttribute("data-node-id");
       const isSelected = nid === this.selectedNodeId;
       const inHood = hood.nodeIds.has(nid);
+      const isSearchMatch = searchActive && this.searchMatchIds.has(nid);
       el.classList.toggle("is-selected", isSelected);
-      el.classList.toggle("is-connected", hood.active && !isSelected && inHood);
-      el.classList.toggle("is-dimmed", hood.active && !inHood);
+      el.classList.toggle("is-search-match", isSearchMatch);
+      el.classList.toggle(
+        "is-connected",
+        !searchActive && hood.active && !isSelected && inHood
+      );
+      el.classList.toggle(
+        "is-dimmed",
+        searchActive ? !isSearchMatch : hood.active && !inHood
+      );
     }
     for (const el of this.edgesLayer.querySelectorAll(".graph-edge")) {
       const eid = el.getAttribute("data-edge-id");
+      const src = el.getAttribute("data-source");
+      const dst = el.getAttribute("data-target");
       const isSelected = eid === this.selectedEdgeId;
       const inHood = hood.edgeIds.has(eid);
+      const touchesMatch =
+        searchActive &&
+        (this.searchMatchIds.has(src) || this.searchMatchIds.has(dst));
       el.classList.toggle("is-selected", isSelected);
-      el.classList.toggle("is-connected", hood.active && !isSelected && inHood);
-      el.classList.toggle("is-dimmed", hood.active && !inHood);
+      el.classList.toggle(
+        "is-connected",
+        !searchActive && hood.active && !isSelected && inHood
+      );
+      el.classList.toggle(
+        "is-dimmed",
+        searchActive ? !touchesMatch : hood.active && !inHood
+      );
       const line = el.querySelector(".edge-line");
       if (line) {
         if (isSelected) {

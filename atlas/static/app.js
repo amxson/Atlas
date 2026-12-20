@@ -1,5 +1,5 @@
 import { GraphRenderer } from "./graph.js";
-import { filterGraphByMode } from "./layout.js";
+import { filterGraphByMode, findMatchingNodeIds } from "./layout.js";
 import {
   graphToMermaid,
   routeDetailToJson,
@@ -84,6 +84,8 @@ const els = {
   exportJsonBtn: document.getElementById("export-json-btn"),
   exportMdBtn: document.getElementById("export-md-btn"),
   graphFilterBar: document.getElementById("graph-filter-bar"),
+  graphSearchInput: document.getElementById("graph-search-input"),
+  graphSearchCount: document.getElementById("graph-search-count"),
   graphTruncatedNote: document.getElementById("graph-truncated-note"),
   graphWrap: document.getElementById("graph-svg-wrap"),
   evidenceKind: document.getElementById("evidence-kind"),
@@ -127,6 +129,8 @@ const state = {
   deepSearchTimer: null,
   methodFilter: "ALL",
   graphFilter: "all",
+  graphSearchMatches: [],
+  graphSearchIndex: 0,
   snippetTab: "call",
   currentLocation: "",
   currentGithubUrl: "",
@@ -248,6 +252,36 @@ function renderRecentRepos(items = loadRecentRepos()) {
     }
     els.recentReposWrap.hidden = items.length === 0;
   }
+}
+
+function applyGraphSearch({ resetIndex = true } = {}) {
+  const input = els.graphSearchInput;
+  const countEl = els.graphSearchCount;
+  if (!input || !countEl) return;
+
+  const query = input.value.trim();
+  if (!query || !state.routeDetail?.graph) {
+    state.graphSearchMatches = [];
+    state.graphSearchIndex = 0;
+    countEl.hidden = true;
+    countEl.textContent = "";
+    renderer.setSearchMatches([], false);
+    return;
+  }
+
+  const displayedGraph = filterGraphByMode(state.routeDetail.graph, state.graphFilter);
+  const matches = findMatchingNodeIds(displayedGraph, query);
+  state.graphSearchMatches = matches;
+  if (resetIndex || state.graphSearchIndex >= matches.length) {
+    state.graphSearchIndex = 0;
+  }
+
+  countEl.hidden = false;
+  countEl.textContent =
+    matches.length === 0
+      ? "0"
+      : `${state.graphSearchIndex + 1}/${matches.length}`;
+  renderer.setSearchMatches(matches, true);
 }
 
 function updateGraphFilterButtons() {
@@ -1055,7 +1089,11 @@ async function selectRoute(
 
     state.graphFilter = "all";
     updateGraphFilterButtons();
+    if (els.graphSearchInput) {
+      els.graphSearchInput.value = "";
+    }
     renderer.setGraph(filterGraphByMode(data.graph, state.graphFilter), state.orientation);
+    applyGraphSearch();
     renderLessonList();
     const startIdx =
       Number.isInteger(initialStep) && initialStep >= 1 ? initialStep - 1 : 0;
@@ -1261,7 +1299,35 @@ if (els.graphFilterBar) {
         filterGraphByMode(state.routeDetail.graph, state.graphFilter),
         state.orientation
       );
+      applyGraphSearch();
       renderLessonStep(state.stepIndex);
+    }
+  });
+}
+if (els.graphSearchInput) {
+  els.graphSearchInput.addEventListener("input", () => {
+    applyGraphSearch({ resetIndex: true });
+  });
+  els.graphSearchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && state.graphSearchMatches.length > 0) {
+      e.preventDefault();
+      const total = state.graphSearchMatches.length;
+      const nextIdx = (state.graphSearchIndex + 1) % total;
+      state.graphSearchIndex = nextIdx;
+      const nodeId = state.graphSearchMatches[nextIdx];
+      if (els.graphSearchCount) {
+        els.graphSearchCount.textContent = `${nextIdx + 1}/${total}`;
+      }
+      const node = state.routeDetail?.graph?.nodes?.find((n) => n.id === nodeId);
+      if (node) {
+        renderer.setSearchMatches(state.graphSearchMatches, true);
+        renderer.setSelection({ nodeId, edgeId: null });
+        showNodeEvidence(node);
+      }
+    } else if (e.key === "Escape" && els.graphSearchInput.value) {
+      e.stopPropagation();
+      els.graphSearchInput.value = "";
+      applyGraphSearch({ resetIndex: true });
     }
   });
 }
