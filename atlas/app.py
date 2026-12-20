@@ -17,6 +17,7 @@ from atlas.models import (
     RepoSchemasResponse,
     RouteDetail,
     RouteSearchResponse,
+    SymbolUsagesResponse,
 )
 from atlas.service import AnalysisService
 
@@ -95,6 +96,15 @@ def create_app(
     )
     async def repo_schemas(analysis_id: str) -> RepoSchemasResponse:
         return svc.get_schemas(analysis_id)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/usages",
+        response_model=SymbolUsagesResponse,
+    )
+    async def symbol_usages(
+        analysis_id: str, symbol: str = ""
+    ) -> SymbolUsagesResponse:
+        return svc.find_symbol_usages(analysis_id, symbol)
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

@@ -253,3 +253,22 @@ class RepoSchemasResponse(BaseModel):
     """All indexed schema models discovered in an analyzed repository."""
 
     schemas: list[SchemaModel] = Field(default_factory=list)
+
+
+class SymbolUsageItem(BaseModel):
+    """One route referencing a given symbol as a dependency or call."""
+
+    route_id: str
+    method: str
+    path: str
+    handler_name: str
+    relation: Literal["dependency", "call"]
+    file: str | None = None
+    line: int | None = None
+
+
+class SymbolUsagesResponse(BaseModel):
+    """Reverse lookup of routes using a given symbol."""
+
+    symbol: str
+    usages: list[SymbolUsageItem] = Field(default_factory=list)

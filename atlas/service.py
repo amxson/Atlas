@@ -31,6 +31,8 @@ from atlas.models import (
     RouteGraph,
     RouteSearchMatch,
     RouteSearchResponse,
+    SymbolUsageItem,
+    SymbolUsagesResponse,
 )
 
 
@@ -289,3 +291,53 @@ class AnalysisService:
             key=lambda s: (s.file, s.line, s.name.lower()),
         )
         return RepoSchemasResponse(schemas=ordered)
+
+    def find_symbol_usages(
+        self, analysis_id: str, symbol: str
+    ) -> SymbolUsagesResponse:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+
+        cleaned = (symbol or "").strip()
+        needle = cleaned.lower()
+        if not needle:
+            return SymbolUsagesResponse(symbol="", usages=[])
+
+        usages: list[SymbolUsageItem] = []
+        for route in cached.summary.routes:
+            graph = self._get_or_build_graph(cached, route.id)
+            matched_relation: str | None = None
+            matched_file: str | None = None
+            matched_line: int | None = None
+            for node in graph.nodes:
+                if node.kind == "route":
+                    continue
+                if (
+                    node.qualname.lower() == needle
+                    or node.label.lower() == needle
+                ):
+                    rel = "dependency" if node.kind == "dependency" else "call"
+                    if matched_relation is None or (
+                        matched_relation == "call" and rel == "dependency"
+                    ):
+                        matched_relation = rel
+                        matched_file = node.file
+                        matched_line = node.line
+            if matched_relation is not None:
+                usages.append(
+                    SymbolUsageItem(
+                        route_id=route.id,
+                        method=route.method,
+                        path=route.path,
+                        handler_name=route.handler_name,
+                        relation=matched_relation,  # type: ignore[arg-type]
+                        file=matched_file,
+                        line=matched_line,
+                    )
+                )
+
+        return SymbolUsagesResponse(symbol=cleaned, usages=usages)

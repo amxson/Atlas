@@ -347,6 +347,28 @@ def create_note(note: NoteIn):
     assert "```mermaid" in md_out
 
 
+def test_symbol_usages_endpoint():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+    aid = client.get("/api/local").json()["analysis_id"]
+
+    res = client.get(f"/api/analyses/{aid}/usages", params={"symbol": "get_db"})
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["symbol"] == "get_db"
+    assert len(payload["usages"]) >= 2
+    assert all(u["relation"] == "dependency" for u in payload["usages"])
+
+    miss = client.get(
+        f"/api/analyses/{aid}/usages", params={"symbol": "missing_symbol_xyz"}
+    )
+    assert miss.status_code == 200
+    assert miss.json()["usages"] == []
+
+    missing_aid = client.get("/api/analyses/nope/usages", params={"symbol": "get_db"})
+    assert missing_aid.status_code == 404
+
+
 
 
 
