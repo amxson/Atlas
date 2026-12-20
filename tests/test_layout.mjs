@@ -5,6 +5,7 @@ import {
   computeConnectedNeighborhood,
   computeGraphLayout,
   filterGraphByMode,
+  findMatchingNodeIds,
 } from "../atlas/static/layout.js";
 
 function boxesOverlap(a, b) {
@@ -165,4 +166,22 @@ test("filterGraphByMode focuses all, resolved, and unresolved nodes", () => {
   const unresolvedOnly = filterGraphByMode(graph, "unresolved");
   assert.deepEqual(unresolvedOnly.nodes.map((n) => n.id), ["r", "f2", "u1"]);
   assert.deepEqual(unresolvedOnly.edges.map((e) => e.id), ["e3"]);
+});
+
+test("findMatchingNodeIds matches label, qualname, file, and kind case-insensitively", () => {
+  const graph = {
+    nodes: [
+      { id: "r", label: "GET /books", qualname: "app.books.list", file: "app/books.py", kind: "route" },
+      { id: "d1", label: "get_db", qualname: "app.deps.get_db", file: "app/deps.py", kind: "dependency" },
+      { id: "f1", label: "fetch_rows", qualname: "app.repo.fetch_rows", file: "app/repo.py", kind: "function" },
+      { id: "u1", label: "HTTPException", qualname: "fastapi.HTTPException", file: null, kind: "unresolved" },
+    ],
+  };
+
+  assert.deepEqual(findMatchingNodeIds(graph, ""), []);
+  assert.deepEqual(findMatchingNodeIds(graph, "GET_DB"), ["d1"]);
+  assert.deepEqual(findMatchingNodeIds(graph, "app/repo.py"), ["f1"]);
+  assert.deepEqual(findMatchingNodeIds(graph, "unresolved"), ["u1"]);
+  assert.deepEqual(findMatchingNodeIds(graph, "app."), ["r", "d1", "f1"]);
+  assert.deepEqual(findMatchingNodeIds(null, "abc"), []);
 });

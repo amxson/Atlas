@@ -385,3 +385,28 @@ export function filterGraphByMode(graph, mode = "all") {
     edges: keptEdges.filter((e) => keptIds.has(e.source) && keptIds.has(e.target)),
   };
 }
+
+/**
+ * Find IDs of nodes matching a case-insensitive query across label, qualname, file, or kind.
+ * @param {object} graph
+ * @param {string} query
+ * @returns {Array<string>}
+ */
+export function findMatchingNodeIds(graph, query) {
+  const q = String(query || "").trim().toLowerCase();
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  if (!q || nodes.length === 0) {
+    return [];
+  }
+  const matches = [];
+  for (const node of nodes) {
+    const haystack = [node.label, node.qualname, node.file, node.kind]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    if (haystack.includes(q)) {
+      matches.push(node.id);
+    }
+  }
+  return matches;
+}
