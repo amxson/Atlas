@@ -214,6 +214,9 @@
             <button id="export-md-btn" type="button" class="btn-ghost" title="Copy Markdown report">
               MD
             </button>
+            <button id="compare-btn" type="button" class="btn-ghost" title="Compare with another route" aria-expanded="false">
+              Compare
+            </button>
           </div>
         </div>
 
@@ -414,6 +417,24 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div id="compare-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="compare-title" hidden>
+      <div class="modal-card compare-modal-card">
+        <div class="modal-head">
+          <h2 id="compare-title">Compare Routes</h2>
+          <button id="compare-close" type="button" class="btn-ghost" aria-label="Close comparison">
+            Close
+          </button>
+        </div>
+        <div class="compare-controls">
+          <span id="compare-left-label" class="compare-left-label mono-meta"></span>
+          <span class="muted">vs</span>
+          <label class="sr-only" for="compare-select">Route to compare against</label>
+          <select id="compare-select" class="compare-select"></select>
+        </div>
+        <div id="compare-results" class="compare-results"></div>
       </div>
     </div>
 

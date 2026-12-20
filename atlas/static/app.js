@@ -85,6 +85,12 @@ const els = {
   exportSvgBtn: document.getElementById("export-svg-btn"),
   exportJsonBtn: document.getElementById("export-json-btn"),
   exportMdBtn: document.getElementById("export-md-btn"),
+  compareBtn: document.getElementById("compare-btn"),
+  compareModal: document.getElementById("compare-modal"),
+  compareClose: document.getElementById("compare-close"),
+  compareLeftLabel: document.getElementById("compare-left-label"),
+  compareSelect: document.getElementById("compare-select"),
+  compareResults: document.getElementById("compare-results"),
   graphFilterBar: document.getElementById("graph-filter-bar"),
   graphSearchInput: document.getElementById("graph-search-input"),
   graphSearchCount: document.getElementById("graph-search-count"),
@@ -1944,6 +1950,148 @@ if (els.overviewModal) {
   });
 }
 
+function setCompareOpen(open) {
+  if (!els.compareModal || !els.compareBtn) return;
+  els.compareModal.hidden = !open;
+  els.compareBtn.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+
+  const active = state.routeDetail?.route;
+  const routes = state.analysis?.routes || [];
+  if (!active || !els.compareSelect || !els.compareLeftLabel) return;
+  els.compareLeftLabel.textContent = `${active.method} ${active.path}`;
+  els.compareSelect.innerHTML = "";
+
+  const others = routes.filter((r) => r.id !== active.id);
+  if (others.length === 0) {
+    if (els.compareResults) {
+      els.compareResults.innerHTML = '<p class="muted">No other routes to compare with.</p>';
+    }
+    return;
+  }
+  for (const r of others) {
+    const opt = document.createElement("option");
+    opt.value = r.id;
+    opt.textContent = `${r.method} ${r.path}`;
+    els.compareSelect.appendChild(opt);
+  }
+  els.compareClose?.focus();
+  loadAndRenderCompare(active.id, others[0].id);
+}
+
+function renderCompareResults(data) {
+  const wrap = els.compareResults;
+  if (!wrap) return;
+  wrap.innerHTML = "";
+
+  const groups = [
+    {
+      title: "Dependencies",
+      left: data.left_only_dependencies || [],
+      shared: data.shared_dependencies || [],
+      right: data.right_only_dependencies || [],
+    },
+    {
+      title: "Calls",
+      left: data.left_only_calls || [],
+      shared: data.shared_calls || [],
+      right: data.right_only_calls || [],
+    },
+    {
+      title: "Parameters",
+      left: data.left_only_params || [],
+      shared: data.shared_params || [],
+      right: data.right_only_params || [],
+    },
+  ];
+
+  const makeCol = (title, items, extraClass = "") => {
+    const col = document.createElement("div");
+    col.className = extraClass ? `compare-col ${extraClass}` : "compare-col";
+    const head = document.createElement("div");
+    head.className = "compare-col-title";
+    head.textContent = `${title} (${items.length})`;
+    col.appendChild(head);
+    const ul = document.createElement("ul");
+    ul.className = "compare-list";
+    if (items.length === 0) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "—";
+      ul.appendChild(li);
+    } else {
+      for (const item of items) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        ul.appendChild(li);
+      }
+    }
+    col.appendChild(ul);
+    return col;
+  };
+
+  for (const grp of groups) {
+    const sec = document.createElement("div");
+    sec.className = "compare-section";
+    const h3 = document.createElement("h3");
+    h3.textContent = grp.title;
+    const grid = document.createElement("div");
+    grid.className = "compare-grid";
+    grid.append(
+      makeCol(`${data.left.method} only`, grp.left),
+      makeCol("Shared", grp.shared, "is-shared"),
+      makeCol(`${data.right.method} only`, grp.right)
+    );
+    sec.append(h3, grid);
+    wrap.appendChild(sec);
+  }
+}
+
+async function loadAndRenderCompare(leftId, rightId) {
+  const aid = state.analysis?.analysis_id;
+  if (!aid || !leftId || !rightId || !els.compareResults) return;
+  els.compareResults.innerHTML = '<p class="muted">Comparing routes…</p>';
+  try {
+    const res = await fetch(
+      `/api/analyses/${encodeURIComponent(aid)}/compare?left=${encodeURIComponent(leftId)}&right=${encodeURIComponent(rightId)}`
+    );
+    if (!res.ok) {
+      els.compareResults.innerHTML = '<p class="muted">Could not compare selected routes.</p>';
+      return;
+    }
+    const data = await res.json();
+    renderCompareResults(data);
+  } catch {
+    els.compareResults.innerHTML = '<p class="muted">Failed loading route comparison.</p>';
+  }
+}
+
+if (els.compareBtn) {
+  els.compareBtn.addEventListener("click", () => {
+    if (!state.routeDetail?.route) return;
+    setCompareOpen(els.compareModal.hidden);
+  });
+}
+if (els.compareClose) {
+  els.compareClose.addEventListener("click", () => setCompareOpen(false));
+}
+if (els.compareSelect) {
+  els.compareSelect.addEventListener("change", () => {
+    const leftId = state.routeDetail?.route?.id;
+    const rightId = els.compareSelect.value;
+    if (leftId && rightId) {
+      loadAndRenderCompare(leftId, rightId);
+    }
+  });
+}
+if (els.compareModal) {
+  els.compareModal.addEventListener("click", (e) => {
+    if (e.target === els.compareModal) {
+      setCompareOpen(false);
+    }
+  });
+}
+
 function setShortcutsOpen(open) {
   els.shortcutsModal.hidden = !open;
   els.shortcutsBtn.setAttribute("aria-expanded", String(open));
@@ -1964,6 +2112,12 @@ els.shortcutsModal.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (els.compareModal && !els.compareModal.hidden && e.key === "Escape") {
+    e.preventDefault();
+    setCompareOpen(false);
+    return;
+  }
 
   if (els.overviewModal && !els.overviewModal.hidden && e.key === "Escape") {
     e.preventDefault();
