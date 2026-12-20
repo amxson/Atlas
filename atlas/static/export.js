@@ -150,6 +150,8 @@ export function routeDetailToMarkdown(detail) {
   const route = detail?.route || {};
   const graph = detail?.graph || { nodes: [], edges: [] };
   const params = Array.isArray(detail?.params) ? detail.params : [];
+  const errors = Array.isArray(detail?.errors) ? detail.errors : [];
+  const schemas = Array.isArray(detail?.schemas) ? detail.schemas : [];
   const lesson = Array.isArray(detail?.lesson) ? detail.lesson : [];
 
   const title = route.method && route.path ? `${route.method} ${route.path}` : "Route Report";
@@ -167,6 +169,9 @@ export function routeDetailToMarkdown(detail) {
   if (route.response_model) {
     lines.push(`- **Response model:** \`${route.response_model}\``);
   }
+  if (route.response_class) {
+    lines.push(`- **Response class:** \`${route.response_class}\``);
+  }
   if (route.is_async) {
     lines.push("- **Async:** yes");
   }
@@ -183,6 +188,33 @@ export function routeDetailToMarkdown(detail) {
       const ann = p.annotation ? `: \`${p.annotation}\`` : "";
       const def = p.default ? ` = \`${p.default}\`` : "";
       lines.push(`- \`${p.name}\`${ann}${def} (${p.source})`);
+    }
+  }
+
+  if (errors.length > 0) {
+    lines.push("", "### Raised HTTP Errors", "");
+    for (const err of errors) {
+      const detailText = err.detail ? ` — ${err.detail}` : "";
+      const loc = err.file ? ` (\`${err.file}:${err.line || 1}\`)` : "";
+      lines.push(`- \`${err.status_code}\`${detailText}${loc} in \`${err.in_symbol || "unknown"}\``);
+    }
+  }
+
+  if (schemas.length > 0) {
+    lines.push("", "### Schemas", "");
+    for (const schema of schemas) {
+      const loc = schema.file ? ` (\`${schema.file}:${schema.line || 1}\`)` : "";
+      lines.push(`- **${schema.name}** (\`${schema.kind || "model"}\`)${loc}`);
+      const fields = Array.isArray(schema.fields) ? schema.fields : [];
+      for (const field of fields) {
+        const ann = field.annotation ? `: \`${field.annotation}\`` : "";
+        const reqLabel = field.required
+          ? "required"
+          : field.default
+            ? `default \`${field.default}\``
+            : "optional";
+        lines.push(`  - \`${field.name}\`${ann} (${reqLabel})`);
+      }
     }
   }
 

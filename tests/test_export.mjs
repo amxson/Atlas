@@ -107,3 +107,47 @@ test("routeDetailToMarkdown formats metadata, params, mermaid, and steps", () =>
   assert.ok(md.includes("```mermaid"));
   assert.ok(md.includes("1. **Enter GET /books/{id}**"));
 });
+
+test("routeDetailToMarkdown includes response_class, raised errors, and schemas", () => {
+  const md = routeDetailToMarkdown({
+    route: {
+      method: "POST",
+      path: "/books",
+      handler_name: "create_book",
+      file: "app/books.py",
+      decorator_line: 20,
+      response_class: "JSONResponse",
+    },
+    errors: [
+      {
+        status_code: "409",
+        detail: "Book exists",
+        file: "app/books.py",
+        line: 25,
+        in_symbol: "POST /books",
+      },
+    ],
+    schemas: [
+      {
+        name: "BookIn",
+        kind: "pydantic",
+        file: "app/schemas.py",
+        line: 5,
+        fields: [
+          { name: "title", annotation: "str", required: true },
+          { name: "pages", annotation: "int", default: "0", required: false },
+        ],
+      },
+    ],
+    graph: { nodes: [], edges: [] },
+    lesson: [],
+  });
+
+  assert.ok(md.includes("**Response class:** `JSONResponse`"));
+  assert.ok(md.includes("### Raised HTTP Errors"));
+  assert.ok(md.includes("`409` — Book exists (`app/books.py:25`)"));
+  assert.ok(md.includes("### Schemas"));
+  assert.ok(md.includes("**BookIn** (`pydantic`) (`app/schemas.py:5`)"));
+  assert.ok(md.includes("`title`: `str` (required)"));
+  assert.ok(md.includes("`pages`: `int` (default `0`)"));
+});
