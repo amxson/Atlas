@@ -83,3 +83,32 @@ async def list_items(db=Depends(get_db)):
     dep_step = next(s for s in steps if s.kind == "dependency")
     assert "yield dependency" in dep_step.summary
 
+
+def test_lesson_mentions_response_class():
+    files = {
+        "main.py": """
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+
+app = FastAPI()
+
+
+@app.get("/export")
+def export_report():
+    return FileResponse("out.csv")
+""",
+    }
+    meta = RepoMetadata(
+        owner="example",
+        repo="resp-lesson",
+        ref="main",
+        html_url="https://github.com/example/resp-lesson",
+        source_type="github",
+    )
+    analyzer = RepositoryAnalyzer(files, meta)
+    summary = analyzer.build_summary("resp-lesson-id")
+    route = summary.routes[0]
+    graph = analyzer.build_route_graph(route.id)
+    steps = build_lesson(route, graph)
+    assert "Returns FileResponse." in steps[0].summary
+

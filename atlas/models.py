@@ -56,6 +56,7 @@ class RouteSummary(BaseModel):
     tags: list[str] = Field(default_factory=list)
     summary: str | None = None
     response_model: str | None = None
+    response_class: str | None = None
     status_code: str | None = None
     deprecated: bool = False
     is_async: bool = False

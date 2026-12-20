@@ -173,6 +173,7 @@ class RouteDecoratorHit:
     dependencies: list[tuple[str, ast.expr, int]]
     handler: FunctionRecord
     response_model: str | None = None
+    response_class: str | None = None
     status_code: str | None = None
     explicit_summary: str | None = None
     deprecated: bool = False
@@ -192,6 +193,7 @@ class PendingApiRouteCall:
     line: int
     local_funcs: dict[str, FunctionRecord] = field(default_factory=dict)
     response_model: str | None = None
+    response_class: str | None = None
     status_code: str | None = None
     explicit_summary: str | None = None
     deprecated: bool = False
@@ -1154,6 +1156,7 @@ class RepositoryAnalyzer:
         tags: list[str] = []
         deps: list[tuple[str, ast.expr, int]] = []
         response_model: str | None = None
+        response_class: str | None = None
         status_code: str | None = None
         explicit_summary: str | None = None
         deprecated = False
@@ -1171,6 +1174,8 @@ class RepositoryAnalyzer:
                 deps.extend(_extract_depends_from_list(kw.value, mod))
             elif kw.arg == "response_model":
                 response_model = self._format_response_model(kw.value)
+            elif kw.arg == "response_class":
+                response_class = _expr_label(kw.value).rsplit(".", 1)[-1] or None
             elif kw.arg == "status_code":
                 status_code = self._format_status_code(kw.value)
             elif kw.arg == "summary":
@@ -1196,6 +1201,7 @@ class RepositoryAnalyzer:
                 line=call.lineno,
                 local_funcs=dict(local_funcs) if local_funcs else {},
                 response_model=response_model,
+                response_class=response_class,
                 status_code=status_code,
                 explicit_summary=explicit_summary,
                 deprecated=deprecated,
@@ -1384,6 +1390,7 @@ class RepositoryAnalyzer:
             tags: list[str] = []
             deps: list[tuple[str, ast.expr, int]] = []
             response_model: str | None = None
+            response_class: str | None = None
             status_code: str | None = None
             explicit_summary: str | None = None
             deprecated = False
@@ -1399,6 +1406,8 @@ class RepositoryAnalyzer:
                     deps.extend(_extract_depends_from_list(kw.value, mod))
                 elif kw.arg == "response_model":
                     response_model = self._format_response_model(kw.value)
+                elif kw.arg == "response_class":
+                    response_class = _expr_label(kw.value).rsplit(".", 1)[-1] or None
                 elif kw.arg == "status_code":
                     status_code = self._format_status_code(kw.value)
                 elif kw.arg == "summary":
@@ -1433,6 +1442,7 @@ class RepositoryAnalyzer:
                     dependencies=deps,
                     handler=fn,
                     response_model=response_model,
+                    response_class=response_class,
                     status_code=status_code,
                     explicit_summary=explicit_summary,
                     deprecated=deprecated,
@@ -1655,6 +1665,7 @@ class RepositoryAnalyzer:
                         dependencies=pending.dependencies,
                         handler=fn_rec,
                         response_model=pending.response_model,
+                        response_class=pending.response_class,
                         status_code=pending.status_code,
                         explicit_summary=pending.explicit_summary,
                         deprecated=pending.deprecated,
@@ -1810,6 +1821,20 @@ class RepositoryAnalyzer:
                         if rid in seen_route_ids:
                             continue
                         seen_route_ids.add(rid)
+                        resolved_response_class = hit.response_class
+                        if resolved_response_class is None:
+                            for body_stmt in _iter_body_statements(
+                                hit.handler.node.body
+                            ):
+                                if isinstance(body_stmt, ast.Return) and isinstance(
+                                    body_stmt.value, ast.Call
+                                ):
+                                    callee = _dotted_name(body_stmt.value.func)
+                                    if callee:
+                                        tail = callee.rsplit(".", 1)[-1]
+                                        if tail.endswith("Response") and tail != "Response":
+                                            resolved_response_class = tail
+                                            break
                         summary = RouteSummary(
                             id=rid,
                             method=method,
@@ -1822,6 +1847,7 @@ class RepositoryAnalyzer:
                             tags=combined_tags,
                             summary=hit.explicit_summary or doc_first,
                             response_model=hit.response_model,
+                            response_class=resolved_response_class,
                             status_code=hit.status_code,
                             deprecated=hit.deprecated,
                             is_async=isinstance(hit.handler.node, ast.AsyncFunctionDef),

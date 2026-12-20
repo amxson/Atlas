@@ -1307,6 +1307,46 @@ def upload_item(
     }
 
 
+def test_extracts_response_class_from_decorator_and_return():
+    files = {
+        "main.py": """
+from fastapi import FastAPI
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
+
+app = FastAPI()
+
+
+@app.get("/page", response_class=HTMLResponse)
+def page():
+    return "<h1>Hi</h1>"
+
+
+@app.get("/download")
+def download():
+    return FileResponse("report.pdf")
+
+
+@app.get("/stream")
+def stream():
+    return StreamingResponse(iter([b"chunk"]))
+
+
+@app.get("/old")
+def old():
+    return RedirectResponse("/page")
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("resp-class-id")
+    by_path = {r.path: r.response_class for r in summary.routes}
+    assert by_path == {
+        "/page": "HTMLResponse",
+        "/download": "FileResponse",
+        "/stream": "StreamingResponse",
+        "/old": "RedirectResponse",
+    }
+
+
 
 
 

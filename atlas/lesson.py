@@ -32,6 +32,8 @@ def build_lesson(route: RouteSummary, graph: RouteGraph) -> list[LessonStep]:
         f"Request enters {route.method} {route.path}, handled by {handler_desc} `{route.handler_name}` "
         f"at {route.file}:{route.line}.{prefix_text}"
     )
+    if route.response_class:
+        entry_summary += f" Returns {route.response_class}."
     if route.summary:
         entry_summary += f" ({route.summary})"
 
