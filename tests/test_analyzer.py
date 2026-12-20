@@ -1098,6 +1098,50 @@ def secure_route(
     assert all("Dynamic dependency" not in (n.reason or "") for n in graph.nodes)
 
 
+def test_detects_on_event_and_add_event_handler_hooks():
+    files = {
+        "main.py": """
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+def connect_cache():
+    return None
+
+
+def close_cache():
+    return None
+
+
+@app.on_event("startup")
+async def init_db():
+    return None
+
+
+@app.on_event(event_type="shutdown")
+def stop_workers():
+    return None
+
+
+app.add_event_handler("startup", connect_cache)
+app.add_event_handler(event_type="shutdown", func=close_cache)
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("event-hooks-id")
+    hooks = {(h.kind, h.name, h.target) for h in summary.hooks}
+    assert ("lifespan", "init_db", "startup") in hooks
+    assert ("lifespan", "stop_workers", "shutdown") in hooks
+    assert ("lifespan", "connect_cache", "startup") in hooks
+    assert ("lifespan", "close_cache", "shutdown") in hooks
+
+
 
 
 

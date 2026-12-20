@@ -1059,7 +1059,7 @@ class RepositoryAnalyzer:
         if not isinstance(call.func, ast.Attribute):
             return
         attr = call.func.attr
-        if attr not in ("add_middleware", "add_exception_handler"):
+        if attr not in ("add_middleware", "add_exception_handler", "add_event_handler"):
             return
         target_var = _dotted_name(call.func.value)
         if not target_var:
@@ -1084,6 +1084,29 @@ class RepositoryAnalyzer:
                     _expr_label(mw_expr),
                     mod.file,
                     call.lineno,
+                )
+            return
+
+        if attr == "add_event_handler":
+            ev_expr = call.args[0] if len(call.args) >= 1 else None
+            handler_expr = call.args[1] if len(call.args) >= 2 else None
+            for kw in call.keywords:
+                if kw.arg == "event_type" and ev_expr is None:
+                    ev_expr = kw.value
+                elif kw.arg == "func" and handler_expr is None:
+                    handler_expr = kw.value
+            if handler_expr is not None:
+                ev_target = None
+                if ev_expr is not None:
+                    ev_target = _eval_str_expr(ev_expr, mod.string_consts) or _expr_label(
+                        ev_expr
+                    )
+                self._record_hook(
+                    "lifespan",
+                    _expr_label(handler_expr),
+                    mod.file,
+                    call.lineno,
+                    target=ev_target,
                 )
             return
 
@@ -1134,7 +1157,7 @@ class RepositoryAnalyzer:
             if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
                 continue
             attr = dec.func.attr
-            if attr in ("middleware", "exception_handler"):
+            if attr in ("middleware", "exception_handler", "on_event"):
                 target_var = _dotted_name(dec.func.value)
                 if target_var and (
                     target_var in mod.fastapi_vars
@@ -1158,6 +1181,25 @@ class RepositoryAnalyzer:
                             mod.file,
                             dec.lineno,
                             target=mw_target,
+                        )
+                    elif attr == "on_event":
+                        ev_expr = dec.args[0] if dec.args else None
+                        if ev_expr is None:
+                            for kw in dec.keywords:
+                                if kw.arg == "event_type":
+                                    ev_expr = kw.value
+                                    break
+                        ev_target = None
+                        if ev_expr is not None:
+                            ev_target = _eval_str_expr(
+                                ev_expr, mod.string_consts
+                            ) or _expr_label(ev_expr)
+                        self._record_hook(
+                            "lifespan",
+                            fn.name,
+                            mod.file,
+                            dec.lineno,
+                            target=ev_target,
                         )
                     else:
                         exc_expr = dec.args[0] if dec.args else None
