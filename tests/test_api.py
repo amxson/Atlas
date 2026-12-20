@@ -243,6 +243,67 @@ def test_cli_overview_and_export_json(capsys):
     assert parsed["graph"]["nodes"]
 
 
+def test_route_and_repo_schemas_endpoint():
+    from atlas.github import RepoSnapshot
+
+    snapshot = RepoSnapshot(
+        owner="example",
+        repo="schemas-demo",
+        ref="main",
+        html_url="https://github.com/example/schemas-demo",
+        files={
+            "models.py": """
+from pydantic import BaseModel
+
+
+class CreateNote(BaseModel):
+    title: str
+    body: str = ""
+
+
+class NoteOut(BaseModel):
+    id: int
+    title: str
+
+
+class UnusedModel(BaseModel):
+    flag: bool = False
+""",
+            "main.py": """
+from typing import Optional
+from fastapi import FastAPI
+from models import CreateNote, NoteOut
+
+app = FastAPI()
+
+
+@app.post("/notes", response_model=list[NoteOut])
+def create_note(payload: Optional[CreateNote] = None):
+    return []
+""",
+        },
+        warnings=[],
+    )
+    service = AnalysisService()
+    summary = service.analyze_snapshot(snapshot)
+    app = create_app(service)
+    client = TestClient(app)
+
+    all_res = client.get(f"/api/analyses/{summary.analysis_id}/schemas")
+    assert all_res.status_code == 200
+    all_names = {s["name"] for s in all_res.json()["schemas"]}
+    assert all_names == {"CreateNote", "NoteOut", "UnusedModel"}
+
+    route_id = summary.routes[0].id
+    detail_res = client.get(f"/api/analyses/{summary.analysis_id}/routes/{route_id}")
+    assert detail_res.status_code == 200
+    matched = {s["name"] for s in detail_res.json()["schemas"]}
+    assert matched == {"CreateNote", "NoteOut"}
+
+    missing = client.get("/api/analyses/nope/schemas")
+    assert missing.status_code == 404
+
+
 
 
 

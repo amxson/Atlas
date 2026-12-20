@@ -26,6 +26,7 @@ from atlas.models import (
     DependencyUsage,
     RepoMetadata,
     RepoOverview,
+    RepoSchemasResponse,
     RouteDetail,
     RouteGraph,
     RouteSearchMatch,
@@ -155,12 +156,14 @@ class AnalysisService:
         lesson = build_lesson(entry.summary, graph)
         params = cached.analyzer.extract_route_params(route_id)
         errors = cached.analyzer.extract_route_errors(route_id, graph)
+        schemas = cached.analyzer.extract_route_schemas(route_id)
         return RouteDetail(
             route=entry.summary,
             graph=graph,
             lesson=lesson,
             params=params,
             errors=errors,
+            schemas=schemas,
         )
 
     def search_routes(self, analysis_id: str, query: str) -> RouteSearchResponse:
@@ -273,3 +276,16 @@ class AnalysisService:
             hooks_count=len(cached.summary.hooks),
             top_dependencies=top_deps[:12],
         )
+
+    def get_schemas(self, analysis_id: str) -> RepoSchemasResponse:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+        ordered = sorted(
+            cached.analyzer.schemas_by_qualname.values(),
+            key=lambda s: (s.file, s.line, s.name.lower()),
+        )
+        return RepoSchemasResponse(schemas=ordered)

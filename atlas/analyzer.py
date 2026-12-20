@@ -2409,6 +2409,82 @@ class RepositoryAnalyzer:
             )
         return params
 
+    def _collect_schemas_from_expr(
+        self,
+        mod: ModuleIndex,
+        expr: ast.expr,
+        found: dict[str, SchemaModel],
+        depth: int = 0,
+    ) -> None:
+        if depth > 6:
+            return
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr):
+            self._collect_schemas_from_expr(mod, expr.left, found, depth + 1)
+            self._collect_schemas_from_expr(mod, expr.right, found, depth + 1)
+            return
+        if isinstance(expr, ast.Subscript):
+            base_dotted = _dotted_name(expr.value)
+            base_tail = base_dotted.rsplit(".", 1)[-1] if base_dotted else ""
+            if base_tail == "Annotated" and isinstance(expr.slice, ast.Tuple):
+                if expr.slice.elts:
+                    self._collect_schemas_from_expr(
+                        mod, expr.slice.elts[0], found, depth + 1
+                    )
+                return
+            if isinstance(expr.slice, ast.Tuple):
+                for elt in expr.slice.elts:
+                    self._collect_schemas_from_expr(mod, elt, found, depth + 1)
+            else:
+                self._collect_schemas_from_expr(mod, expr.slice, found, depth + 1)
+            return
+        dotted = _dotted_name(expr)
+        if not dotted:
+            return
+        resolved_ann = self._resolve_annotated_alias(mod, expr)
+        if resolved_ann is not None:
+            ann_mod, ann_expr = resolved_ann
+            if (
+                isinstance(ann_expr, ast.Subscript)
+                and isinstance(ann_expr.slice, ast.Tuple)
+                and ann_expr.slice.elts
+            ):
+                self._collect_schemas_from_expr(
+                    ann_mod, ann_expr.slice.elts[0], found, depth + 1
+                )
+            return
+        cls = self._resolve_class_by_ref(mod, dotted)
+        if cls is not None and cls.qualname in self.schemas_by_qualname:
+            found[cls.qualname] = self.schemas_by_qualname[cls.qualname]
+
+    def extract_route_schemas(self, route_id: str) -> list[SchemaModel]:
+        """Match route request, response_model, and return annotations against indexed schemas."""
+        entry = self.routes_by_id.get(route_id)
+        if entry is None:
+            return []
+        handler = entry.handler
+        mod = self.modules_by_name.get(handler.module)
+        if mod is None:
+            return []
+
+        found: dict[str, SchemaModel] = {}
+
+        if entry.summary.response_model:
+            try:
+                rm_expr = ast.parse(entry.summary.response_model, mode="eval").body
+                self._collect_schemas_from_expr(mod, rm_expr, found)
+            except SyntaxError:
+                pass
+
+        if handler.node.returns is not None:
+            self._collect_schemas_from_expr(mod, handler.node.returns, found)
+
+        args = handler.node.args
+        for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
+            if arg.annotation is not None:
+                self._collect_schemas_from_expr(mod, arg.annotation, found)
+
+        return list(found.values())
+
     def extract_route_errors(
         self, route_id: str, graph: RouteGraph
     ) -> list[RaisedError]:

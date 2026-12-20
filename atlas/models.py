@@ -177,6 +177,7 @@ class RouteDetail(BaseModel):
     lesson: list[LessonStep]
     params: list[RouteParam] = Field(default_factory=list)
     errors: list[RaisedError] = Field(default_factory=list)
+    schemas: list[SchemaModel] = Field(default_factory=list)
 
 
 class AppHook(BaseModel):
@@ -235,3 +236,9 @@ class RepoOverview(BaseModel):
     total_unresolved_nodes: int = 0
     hooks_count: int = 0
     top_dependencies: list[DependencyUsage] = Field(default_factory=list)
+
+
+class RepoSchemasResponse(BaseModel):
+    """All indexed schema models discovered in an analyzed repository."""
+
+    schemas: list[SchemaModel] = Field(default_factory=list)
