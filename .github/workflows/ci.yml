@@ -31,3 +31,13 @@ jobs:
 
       - name: Run Node test suite
         run: node --test tests/test_layout.mjs tests/test_navigation.mjs tests/test_export.mjs
+
+      - name: Run FastAPI fixture CLI smoke checks
+        run: |
+          atlas --dir tests/fixtures/bookstore_api --overview
+          atlas --dir tests/fixtures/bookstore_api --check-coverage 50
+
+      - name: Run Flask fixture CLI smoke checks
+        run: |
+          atlas --dir tests/fixtures/flask_notes_api --overview
+          atlas --dir tests/fixtures/flask_notes_api --check-coverage 50
