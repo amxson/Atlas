@@ -215,6 +215,8 @@ class ModuleIndex:
     functions: dict[str, FunctionRecord] = field(default_factory=dict)
     classes: dict[str, ClassRecord] = field(default_factory=dict)
     fastapi_vars: set[str] = field(default_factory=set)
+    flask_vars: set[str] = field(default_factory=set)
+    blueprint_vars: set[str] = field(default_factory=set)
     app_deps: dict[str, list[tuple[str, ast.expr, int]]] = field(default_factory=dict)
     router_vars: dict[str, RouterDef] = field(default_factory=dict)
     include_calls: list[IncludeRouterCall] = field(default_factory=list)
@@ -996,6 +998,21 @@ class RepositoryAnalyzer:
             return "fastapi" in imp or imp.endswith(target_name)
         return dotted == target_name
 
+    def _callee_matches_flask(
+        self, expr: ast.expr, mod: ModuleIndex, target_name: str
+    ) -> bool:
+        dotted = _dotted_name(expr)
+        if not dotted:
+            return False
+        leaf = dotted.split(".")[-1]
+        if leaf != target_name:
+            return False
+        root = dotted.split(".")[0]
+        if root in mod.imports:
+            imp = mod.imports[root]
+            return "flask" in imp or imp.endswith(target_name)
+        return dotted == target_name
+
     def _check_app_or_router_assign(
         self, mod: ModuleIndex, var_name: str, value: ast.expr, line: int
     ) -> None:
@@ -1043,6 +1060,31 @@ class RepositoryAnalyzer:
                 prefix_expr=prefix_expr,
                 tags=tags,
                 dependencies=deps,
+            )
+            return
+        if self._callee_matches_flask(value.func, mod, "Flask"):
+            mod.fastapi_vars.add(var_name)
+            mod.flask_vars.add(var_name)
+            return
+        if self._callee_matches_flask(value.func, mod, "Blueprint"):
+            prefix = ""
+            prefix_expr = None
+            for kw in value.keywords:
+                if kw.arg == "url_prefix":
+                    prefix_expr = kw.value
+                    val = _eval_str_expr(kw.value, mod.string_consts)
+                    if val is not None:
+                        prefix = val
+            mod.blueprint_vars.add(var_name)
+            mod.router_vars[var_name] = RouterDef(
+                module=mod.module,
+                var_name=var_name,
+                file=mod.file,
+                line=line,
+                prefix=prefix,
+                prefix_expr=prefix_expr,
+                tags=[],
+                dependencies=[],
             )
 
     def _check_include_router_call(
@@ -1371,16 +1413,27 @@ class RepositoryAnalyzer:
                             target=_expr_label(exc_expr) if exc_expr is not None else None,
                         )
                 continue
-            if attr not in HTTP_DECORATOR_METHODS and attr != "api_route":
+            if attr not in HTTP_DECORATOR_METHODS and attr not in ("api_route", "route"):
                 continue
             target_var = _dotted_name(dec.func.value)
             if not target_var:
                 continue
-            # Only treat as FastAPI route if target_var is a known app/router or file uses FastAPI/APIRouter.
+            has_flask_import = any("flask" in imp for imp in mod.imports.values())
+            has_fastapi_import = any("fastapi" in imp for imp in mod.imports.values())
+            is_flask_target = (
+                target_var in mod.flask_vars
+                or target_var in mod.blueprint_vars
+                or (attr == "route" and has_flask_import)
+                or (has_flask_import and not has_fastapi_import)
+            )
+            # Only treat as FastAPI/Flask route if target_var is a known app/router/blueprint or file imports the framework.
             is_known_target = (
                 target_var in mod.fastapi_vars
                 or target_var in mod.router_vars
-                or any("fastapi" in imp for imp in mod.imports.values())
+                or target_var in mod.flask_vars
+                or target_var in mod.blueprint_vars
+                or has_fastapi_import
+                or has_flask_import
             )
             if not is_known_target:
                 continue
@@ -1398,9 +1451,9 @@ class RepositoryAnalyzer:
             deprecated = False
 
             for kw in dec.keywords:
-                if kw.arg == "path" and path_expr is None:
+                if kw.arg in ("path", "rule") and path_expr is None:
                     path_expr = kw.value
-                elif kw.arg == "methods" and attr == "api_route":
+                elif kw.arg == "methods" and attr in ("api_route", "route"):
                     methods = [m.upper() for m in _eval_str_list(kw.value, mod.string_consts)]
                 elif kw.arg == "tags":
                     tags = _eval_str_list(kw.value, mod.string_consts)
@@ -1417,7 +1470,7 @@ class RepositoryAnalyzer:
                 elif kw.arg == "deprecated":
                     deprecated = isinstance(kw.value, ast.Constant) and bool(kw.value.value)
 
-            if attr == "api_route" and not methods:
+            if attr in ("api_route", "route") and not methods:
                 methods = ["GET"]
 
             if path_expr is None:
@@ -1448,6 +1501,7 @@ class RepositoryAnalyzer:
                     status_code=status_code,
                     explicit_summary=explicit_summary,
                     deprecated=deprecated,
+                    framework="flask" if is_flask_target else "fastapi",
                     path_expr=deferred_path_expr,
                 )
             )

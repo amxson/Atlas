@@ -1354,6 +1354,45 @@ def test_summary_reports_detected_fastapi_framework():
     assert all(r.framework == "fastapi" for r in summary.routes)
 
 
+def test_discovers_flask_app_route_and_verb_decorators():
+    files = {
+        "app.py": """
+from flask import Blueprint, Flask
+
+app = Flask(__name__)
+bp = Blueprint("items", __name__, url_prefix="/items")
+
+
+@app.route("/ping")
+def ping():
+    return "pong"
+
+
+@app.route("/info", methods=["GET", "HEAD"])
+def info():
+    return "info"
+
+
+@app.post("/submit")
+def submit():
+    return "ok"
+
+
+@bp.get("/all")
+def list_items():
+    return []
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("flask-basic-id")
+    assert summary.frameworks == ["flask"]
+    pairs = {(r.method, r.path) for r in summary.routes}
+    assert ("GET", "/ping") in pairs
+    assert ("GET", "/info") in pairs
+    assert ("HEAD", "/info") in pairs
+    assert ("POST", "/submit") in pairs
+
+
 
 
 
