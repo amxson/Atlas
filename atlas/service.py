@@ -23,7 +23,10 @@ from atlas.github import (
 from atlas.lesson import build_lesson
 from atlas.models import (
     AnalysisSummary,
+    ArchitectureEdge,
+    ArchitectureNode,
     DependencyUsage,
+    RepoArchitecture,
     RepoMetadata,
     RepoOverview,
     RepoSchemasResponse,
@@ -341,3 +344,95 @@ class AnalysisService:
                 )
 
         return SymbolUsagesResponse(symbol=cleaned, usages=usages)
+
+    def get_architecture(self, analysis_id: str) -> RepoArchitecture:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+
+        module_counts: dict[str, int] = {}
+        target_info: dict[str, dict[str, object]] = {}
+        edge_weights: dict[tuple[str, str], int] = {}
+
+        for route in cached.summary.routes:
+            mod_id = f"mod:{route.file}"
+            module_counts[route.file] = module_counts.get(route.file, 0) + 1
+            graph = self._get_or_build_graph(cached, route.id)
+            seen_targets_for_route: set[str] = set()
+            for node in graph.nodes:
+                if not node.resolved or node.kind == "route":
+                    continue
+                target_kind = "dependency" if node.kind == "dependency" else "service"
+                tid = f"sym:{node.qualname}"
+                if tid in seen_targets_for_route:
+                    continue
+                seen_targets_for_route.add(tid)
+                info = target_info.get(tid)
+                if info is None:
+                    target_info[tid] = {
+                        "label": node.label,
+                        "kind": target_kind,
+                        "file": node.file,
+                        "route_ids": {route.id},
+                    }
+                else:
+                    rids = info["route_ids"]
+                    assert isinstance(rids, set)
+                    rids.add(route.id)
+                    if target_kind == "dependency":
+                        info["kind"] = "dependency"
+                key = (mod_id, tid)
+                edge_weights[key] = edge_weights.get(key, 0) + 1
+
+        ranked_targets = sorted(
+            target_info.items(),
+            key=lambda kv: (
+                0 if kv[1]["kind"] == "dependency" else 1,
+                -len(kv[1]["route_ids"]),  # type: ignore[arg-type]
+                str(kv[1]["label"]).lower(),
+            ),
+        )
+        shared_deps_count = sum(
+            1
+            for _, info in ranked_targets
+            if info["kind"] == "dependency" and len(info["route_ids"]) >= 2  # type: ignore[arg-type]
+        )
+        kept_targets = ranked_targets[:14]
+        kept_target_ids = {tid for tid, _ in kept_targets}
+
+        nodes: list[ArchitectureNode] = [
+            ArchitectureNode(
+                id=f"mod:{file_path}",
+                label=file_path,
+                kind="module",
+                count=count,
+                file=file_path,
+            )
+            for file_path, count in sorted(module_counts.items())
+        ]
+        for tid, info in kept_targets:
+            nodes.append(
+                ArchitectureNode(
+                    id=tid,
+                    label=str(info["label"]),
+                    kind=str(info["kind"]),  # type: ignore[arg-type]
+                    count=len(info["route_ids"]),  # type: ignore[arg-type]
+                    file=info["file"] if isinstance(info["file"], str) else None,
+                )
+            )
+
+        edges = [
+            ArchitectureEdge(source=src, target=dst, weight=weight)
+            for (src, dst), weight in sorted(edge_weights.items())
+            if dst in kept_target_ids
+        ]
+
+        return RepoArchitecture(
+            nodes=nodes,
+            edges=edges,
+            modules_count=len(module_counts),
+            shared_deps_count=shared_deps_count,
+        )

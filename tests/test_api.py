@@ -369,6 +369,26 @@ def test_symbol_usages_endpoint():
     assert missing_aid.status_code == 404
 
 
+def test_repo_architecture_endpoint():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+    aid = client.get("/api/local").json()["analysis_id"]
+
+    res = client.get(f"/api/analyses/{aid}/architecture")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["modules_count"] >= 1
+    assert data["shared_deps_count"] >= 1
+    node_kinds = {n["kind"] for n in data["nodes"]}
+    assert "module" in node_kinds
+    assert "dependency" in node_kinds
+    assert data["edges"]
+    assert all(e["weight"] >= 1 for e in data["edges"])
+
+    missing = client.get("/api/analyses/nope/architecture")
+    assert missing.status_code == 404
+
+
 
 
 

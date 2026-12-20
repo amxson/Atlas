@@ -272,3 +272,30 @@ class SymbolUsagesResponse(BaseModel):
 
     symbol: str
     usages: list[SymbolUsageItem] = Field(default_factory=list)
+
+
+class ArchitectureNode(BaseModel):
+    """A router module or shared dependency/service node in the repo topology."""
+
+    id: str
+    label: str
+    kind: Literal["module", "dependency", "service"]
+    count: int = 0
+    file: str | None = None
+
+
+class ArchitectureEdge(BaseModel):
+    """Weighted link from a router module to a shared dependency or service."""
+
+    source: str
+    target: str
+    weight: int = 1
+
+
+class RepoArchitecture(BaseModel):
+    """Cross-route module-to-dependency topology summary for an analysis."""
+
+    nodes: list[ArchitectureNode] = Field(default_factory=list)
+    edges: list[ArchitectureEdge] = Field(default_factory=list)
+    modules_count: int = 0
+    shared_deps_count: int = 0

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from atlas.github import AtlasError, RepoNotFoundError
 from atlas.models import (
     AnalysisSummary,
+    RepoArchitecture,
     RepoOverview,
     RepoSchemasResponse,
     RouteDetail,
@@ -105,6 +106,13 @@ def create_app(
         analysis_id: str, symbol: str = ""
     ) -> SymbolUsagesResponse:
         return svc.find_symbol_usages(analysis_id, symbol)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/architecture",
+        response_model=RepoArchitecture,
+    )
+    async def repo_architecture(analysis_id: str) -> RepoArchitecture:
+        return svc.get_architecture(analysis_id)
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
