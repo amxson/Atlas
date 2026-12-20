@@ -57,6 +57,13 @@ def create_app(
             content={"code": exc.code, "detail": exc.message},
         )
 
+    @app.middleware("http")
+    async def revalidate_static_assets(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
