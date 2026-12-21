@@ -2232,6 +2232,31 @@ button:disabled {
   background: rgba(194, 65, 12, 0.28);
 }
 
+.file-line-num {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  color: #9c9283;
+}
+
+.file-line-num:hover {
+  color: #f6f3ed;
+}
+
+.file-line-num.is-copied {
+  color: #5eead4;
+}
+
+/* Warm editorial Python token colors on dark code blocks */
+.tok-kw { color: #fb923c; font-weight: 600; }
+.tok-def { color: #fde68a; }
+.tok-dec { color: #5eead4; }
+.tok-str { color: #a7f3d0; }
+.tok-num { color: #fca5a5; }
+.tok-com { color: #9c9283; font-style: italic; }
+
 .overview-schema-left {
   display: inline-flex;
   align-items: center;

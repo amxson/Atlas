@@ -1,4 +1,5 @@
 import { GraphRenderer } from "./graph.js";
+import { highlightPythonLine } from "./highlight.js";
 import { filterGraphByMode, findMatchingNodeIds } from "./layout.js";
 import {
   computePngExportSize,
@@ -349,7 +350,7 @@ function renderCodeSnippet(preEl, snippet) {
     numSpan.className = "code-num";
     numSpan.textContent = String(line.num);
     const textSpan = document.createElement("span");
-    textSpan.textContent = line.text;
+    textSpan.innerHTML = highlightPythonLine(line.text);
     row.appendChild(numSpan);
     row.appendChild(textSpan);
     preEl.appendChild(row);
@@ -1514,13 +1515,31 @@ async function openFileViewer(filePath, highlightLine = 1) {
       const isHl = ln.num === highlightLine;
       row.className = `code-line file-line${isHl ? " is-highlighted" : ""}`;
       row.dataset.line = String(ln.num);
-      const numSpan = document.createElement("span");
-      numSpan.className = "line-num";
-      numSpan.textContent = String(ln.num);
+      const numBtn = document.createElement("button");
+      numBtn.type = "button";
+      numBtn.className = "code-num file-line-num";
+      numBtn.textContent = String(ln.num);
+      numBtn.title = `Copy ${filePath}:${ln.num}`;
+      numBtn.addEventListener("click", async () => {
+        const ref = `${filePath}:${ln.num}`;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(ref);
+          }
+          numBtn.classList.add("is-copied");
+          numBtn.textContent = "✓";
+          window.setTimeout(() => {
+            numBtn.classList.remove("is-copied");
+            numBtn.textContent = String(ln.num);
+          }, 900);
+        } catch {
+          // Ignore clipboard denial in restricted contexts.
+        }
+      });
       const textSpan = document.createElement("span");
       textSpan.className = "line-text";
-      textSpan.textContent = ln.text;
-      row.appendChild(numSpan);
+      textSpan.innerHTML = highlightPythonLine(ln.text);
+      row.appendChild(numBtn);
       row.appendChild(textSpan);
       els.fileViewerCode.appendChild(row);
       if (isHl) hlRow = row;
