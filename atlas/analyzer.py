@@ -370,6 +370,24 @@ def _extract_drf_action_decorator(
     return None
 
 
+_DJANGO_AUTH_DECORATORS = {
+    "login_required",
+    "permission_required",
+    "permission_classes",
+    "authentication_classes",
+}
+
+_DJANGO_RAISED_ERRORS = {
+    "Http404": "404",
+    "PermissionDenied": "403",
+    "NotFound": "404",
+    "AuthenticationFailed": "401",
+    "NotAuthenticated": "401",
+    "ValidationError": "400",
+    "ParseError": "400",
+}
+
+
 def _extract_django_urlpatterns_items(mod: ModuleIndex) -> list[ast.expr]:
     items: list[ast.expr] = []
     for stmt in mod.tree.body:
@@ -1287,6 +1305,84 @@ class RepositoryAnalyzer:
             return self._resolve_django_module_ref(dotted)
         return None
 
+    def _extract_django_dependencies(
+        self, sym: FunctionRecord
+    ) -> list[tuple[str, ast.expr, int]]:
+        deps: list[tuple[str, ast.expr, int]] = []
+        fn_mod = self.modules_by_name.get(sym.module)
+        if fn_mod is not None:
+            for dec in sym.node.decorator_list:
+                target = dec.func if isinstance(dec, ast.Call) else dec
+                dotted = _dotted_name(target)
+                if not dotted:
+                    continue
+                leaf = dotted.rsplit(".", 1)[-1]
+                if leaf not in _DJANGO_AUTH_DECORATORS:
+                    continue
+                if leaf in ("permission_classes", "authentication_classes") and isinstance(
+                    dec, ast.Call
+                ) and dec.args and isinstance(dec.args[0], (ast.List, ast.Tuple)):
+                    for elt in dec.args[0].elts:
+                        deps.append((sym.module, elt, getattr(elt, "lineno", dec.lineno)))
+                else:
+                    deps.append((sym.module, target, getattr(dec, "lineno", sym.line)))
+
+        if sym.class_qualname and sym.class_qualname in self.classes_by_qualname:
+            owner_cls = self.classes_by_qualname[sym.class_qualname]
+            seen_cls: set[str] = set()
+            stack: list[ClassRecord] = [owner_cls]
+            while stack:
+                cls = stack.pop()
+                if cls.qualname in seen_cls:
+                    continue
+                seen_cls.add(cls.qualname)
+                cls_mod = self.modules_by_name.get(cls.module)
+                for stmt in cls.node.body:
+                    if (
+                        isinstance(stmt, ast.Assign)
+                        and any(
+                            isinstance(t, ast.Name)
+                            and t.id in ("permission_classes", "authentication_classes")
+                            for t in stmt.targets
+                        )
+                        and isinstance(stmt.value, (ast.List, ast.Tuple))
+                    ):
+                        for elt in stmt.value.elts:
+                            deps.append(
+                                (cls.module, elt, getattr(elt, "lineno", stmt.lineno))
+                            )
+                if cls_mod is not None:
+                    for base_name in cls.base_names:
+                        base_cls = self._resolve_class_by_ref(cls_mod, base_name)
+                        if base_cls is not None:
+                            stack.append(base_cls)
+        return deps
+
+    def _index_django_middleware(self) -> None:
+        for mod in self.modules_by_file.values():
+            for stmt in mod.tree.body:
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and any(
+                        isinstance(t, ast.Name)
+                        and t.id in ("MIDDLEWARE", "MIDDLEWARE_CLASSES")
+                        for t in stmt.targets
+                    )
+                    and isinstance(stmt.value, (ast.List, ast.Tuple))
+                ):
+                    for elt in stmt.value.elts:
+                        val = _eval_str_expr(elt, mod.string_consts)
+                        if not val:
+                            continue
+                        leaf = val.rsplit(".", 1)[-1]
+                        self._record_hook(
+                            "middleware",
+                            leaf,
+                            mod.file,
+                            getattr(elt, "lineno", stmt.lineno),
+                            target=val,
+                        )
+
     def _emit_django_route(
         self,
         seen_route_ids: set[str],
@@ -1325,7 +1421,8 @@ class RepositoryAnalyzer:
             github_url=self.github_line_url(url_file, url_line),
             prefix_chain=[p for p in prefixes if p],
         )
-        entry = RouteEntry(summary=summary, handler=sym, dependencies=[])
+        deps = self._extract_django_dependencies(sym)
+        entry = RouteEntry(summary=summary, handler=sym, dependencies=deps)
         self.routes.append(entry)
         self.routes_by_id[rid] = entry
 
@@ -2602,6 +2699,7 @@ class RepositoryAnalyzer:
                         self.routes.append(entry)
                         self.routes_by_id[rid] = entry
 
+        self._index_django_middleware()
         self._discover_django_routes(seen_route_ids)
 
         self.routes.sort(
@@ -3352,6 +3450,14 @@ class RepositoryAnalyzer:
                 if mod is not None
                 else False
             )
+            has_django_import = (
+                any(
+                    "django" in imp or "rest_framework" in imp
+                    for imp in mod.imports.values()
+                )
+                if mod is not None
+                else False
+            )
 
             def record_exc_call(
                 exc_call: ast.Call,
@@ -3417,6 +3523,57 @@ class RepositoryAnalyzer:
                         exc_name = callee.rsplit(".", 1)[-1]
                         if exc_name in ("HTTPException", "WebSocketException"):
                             record_exc_call(stmt.exc, stmt.lineno, exc_name)
+                        elif has_django_import and exc_name in _DJANGO_RAISED_ERRORS:
+                            status_code = _DJANGO_RAISED_ERRORS[exc_name]
+                            detail_text = None
+                            if stmt.exc.args:
+                                detail_expr = stmt.exc.args[0]
+                                detail_text = (
+                                    self._resolve_prefix_expr(mod, detail_expr)
+                                    if mod is not None
+                                    else _eval_str_expr(detail_expr, str_consts)
+                                )
+                                if detail_text is None:
+                                    try:
+                                        raw = ast.unparse(detail_expr).strip()
+                                        detail_text = (
+                                            raw if len(raw) <= 80 else raw[:77] + "..."
+                                        )
+                                    except Exception:
+                                        detail_text = None
+                            dedupe_key = (fn.file, stmt.lineno, status_code)
+                            if dedupe_key not in seen:
+                                seen.add(dedupe_key)
+                                errors.append(
+                                    RaisedError(
+                                        status_code=status_code,
+                                        detail=detail_text,
+                                        file=fn.file,
+                                        line=stmt.lineno,
+                                        in_symbol=node.label,
+                                        github_url=self.github_line_url(
+                                            fn.file, stmt.lineno
+                                        ),
+                                        snippet=self.make_snippet(fn.file, stmt.lineno),
+                                    )
+                                )
+                elif isinstance(stmt, ast.Raise) and isinstance(stmt.exc, ast.Name):
+                    if has_django_import and stmt.exc.id in _DJANGO_RAISED_ERRORS:
+                        status_code = _DJANGO_RAISED_ERRORS[stmt.exc.id]
+                        dedupe_key = (fn.file, stmt.lineno, status_code)
+                        if dedupe_key not in seen:
+                            seen.add(dedupe_key)
+                            errors.append(
+                                RaisedError(
+                                    status_code=status_code,
+                                    detail=stmt.exc.id,
+                                    file=fn.file,
+                                    line=stmt.lineno,
+                                    in_symbol=node.label,
+                                    github_url=self.github_line_url(fn.file, stmt.lineno),
+                                    snippet=self.make_snippet(fn.file, stmt.lineno),
+                                )
+                            )
                 if has_flask_import:
                     for call in _iter_expr_calls_in_order(stmt):
                         callee = _dotted_name(call.func)
@@ -3424,6 +3581,30 @@ class RepositoryAnalyzer:
                             record_exc_call(
                                 call, getattr(call, "lineno", stmt.lineno), "abort"
                             )
+                if has_django_import:
+                    for call in _iter_expr_calls_in_order(stmt):
+                        callee = _dotted_name(call.func)
+                        if callee and callee.rsplit(".", 1)[-1] == "get_object_or_404":
+                            line_no = getattr(call, "lineno", stmt.lineno)
+                            dedupe_key = (fn.file, line_no, "404")
+                            if dedupe_key not in seen:
+                                seen.add(dedupe_key)
+                                target_label = (
+                                    _expr_label(call.args[0]) if call.args else None
+                                )
+                                errors.append(
+                                    RaisedError(
+                                        status_code="404",
+                                        detail=f"get_object_or_404({target_label})"
+                                        if target_label
+                                        else "get_object_or_404",
+                                        file=fn.file,
+                                        line=line_no,
+                                        in_symbol=node.label,
+                                        github_url=self.github_line_url(fn.file, line_no),
+                                        snippet=self.make_snippet(fn.file, line_no),
+                                    )
+                                )
 
         return errors
 

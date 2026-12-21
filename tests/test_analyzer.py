@@ -1651,6 +1651,41 @@ def test_indexes_drf_serializers_and_attaches_to_routes():
     ]
 
 
+def test_django_permissions_errors_and_middleware_hooks():
+    django_dir = Path(__file__).parent / "fixtures" / "django_tasks_api"
+    files = {
+        p.relative_to(django_dir).as_posix(): p.read_text(encoding="utf-8")
+        for p in django_dir.rglob("*.py")
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("django-hooks-id")
+
+    hooks = {(h.kind, h.name) for h in summary.hooks}
+    assert ("middleware", "SecurityMiddleware") in hooks
+    assert ("middleware", "CommonMiddleware") in hooks
+    assert ("middleware", "AuthenticationMiddleware") in hooks
+
+    detail_route = next(
+        r for r in summary.routes if r.handler_name == "TaskDetailView.get"
+    )
+    detail_graph = analyzer.build_route_graph(detail_route.id)
+    assert any(
+        n.label == "IsTaskOwner" and n.kind == "dependency" and n.resolved
+        for n in detail_graph.nodes
+    )
+    detail_errors = analyzer.extract_route_errors(detail_route.id, detail_graph)
+    assert any(e.status_code == "404" for e in detail_errors)
+
+    tasks_route = next(r for r in summary.routes if r.path == "/api/v1/tasks/" and r.method == "GET")
+    tasks_graph = analyzer.build_route_graph(tasks_route.id)
+    assert any(n.label == "login_required" and not n.resolved for n in tasks_graph.nodes)
+
+    report_route = next(r for r in summary.routes if r.handler_name == "task_report")
+    report_graph = analyzer.build_route_graph(report_route.id)
+    report_errors = analyzer.extract_route_errors(report_route.id, report_graph)
+    assert any(e.status_code == "404" and e.detail == "Report not found" for e in report_errors)
+
+
 
 
 
