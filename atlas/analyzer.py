@@ -3324,7 +3324,9 @@ class RepositoryAnalyzer:
         ]
 
         params: list[RouteParam] = []
-        for arg, default in pairs:
+        for idx, (arg, default) in enumerate(pairs):
+            if idx == 0 and handler.class_qualname and arg.arg in ("self", "cls"):
+                continue
             is_dep = False
             marker_source: str | None = None
             if mod is not None and default is not None:

@@ -1608,6 +1608,10 @@ def test_django_cbv_and_drf_router_viewset_and_action():
     assert ("GET", "/api/v1/tasks/<int:pk>/") in by_pair
     assert ("DELETE", "/api/v1/tasks/<int:pk>/") in by_pair
     assert by_pair[("GET", "/api/v1/tasks/<int:pk>/")].handler_name == "TaskDetailView.get"
+    detail_params = analyzer.extract_route_params(
+        by_pair[("GET", "/api/v1/tasks/<int:pk>/")].id
+    )
+    assert all(p.name not in ("self", "cls") for p in detail_params)
 
     assert ("GET", "/api/v1/boards/") in by_pair
     assert ("GET", "/api/v1/boards/<pk>/") in by_pair
