@@ -243,6 +243,51 @@ def _django_route_to_display_path(raw_pattern: str, is_regex: bool = False) -> s
     return f"/{cleaned}/" if cleaned else "/"
 
 
+def _join_django_paths(prefixes: Iterable[str], local_path: str) -> str:
+    segs: list[str] = []
+    for p in [*prefixes, local_path]:
+        if not p:
+            continue
+        for seg in p.split("/"):
+            if seg:
+                segs.append(seg)
+    if not segs:
+        return "/"
+    trailing = local_path.endswith("/") or (local_path == "/" and any(p.endswith("/") for p in prefixes))
+    return "/" + "/".join(segs) + ("/" if trailing else "")
+
+
+def _extract_django_fbv_methods(fn: FunctionRecord, mod: ModuleIndex) -> list[str]:
+    methods: list[str] = []
+    for dec in fn.node.decorator_list:
+        target = dec.func if isinstance(dec, ast.Call) else dec
+        dotted = _dotted_name(target)
+        if not dotted:
+            continue
+        leaf = dotted.rsplit(".", 1)[-1]
+        if leaf == "require_GET":
+            methods.append("GET")
+        elif leaf == "require_POST":
+            methods.append("POST")
+        elif leaf == "require_safe":
+            methods.extend(["GET", "HEAD"])
+        elif leaf in ("api_view", "require_http_methods") and isinstance(dec, ast.Call):
+            raw_list = dec.args[0] if dec.args else None
+            if raw_list is None:
+                for kw in dec.keywords:
+                    if kw.arg == "http_method_names" or kw.arg == "request_method_list":
+                        raw_list = kw.value
+                        break
+            if raw_list is not None:
+                for item in _eval_str_list(raw_list, mod.string_consts):
+                    upper = item.upper().strip()
+                    if upper:
+                        methods.append(upper)
+    if not methods:
+        return ["ANY"]
+    return list(dict.fromkeys(methods))
+
+
 def _extract_django_urlpatterns_items(mod: ModuleIndex) -> list[ast.expr]:
     items: list[ast.expr] = []
     for stmt in mod.tree.body:
@@ -1065,17 +1110,104 @@ class RepositoryAnalyzer:
             return None
         return None
 
+    def _resolve_django_module_ref(self, ref: str) -> ModuleIndex | None:
+        if ref in self.modules_by_name:
+            return self.modules_by_name[ref]
+        if ref.endswith(".urlpatterns"):
+            trimmed = ref[: -len(".urlpatterns")]
+            if trimmed in self.modules_by_name:
+                return self.modules_by_name[trimmed]
+        return None
+
+    def _resolve_django_include_target(
+        self, mod: ModuleIndex, call: ast.Call
+    ) -> ModuleIndex | None:
+        if not call.args:
+            return None
+        arg = call.args[0]
+        if isinstance(arg, ast.Tuple) and arg.elts:
+            arg = arg.elts[0]
+        mod_str = _eval_str_expr(arg, mod.string_consts)
+        if mod_str:
+            return self._resolve_django_module_ref(mod_str)
+        dotted = _dotted_name(arg)
+        if dotted:
+            root = dotted.split(".")[0]
+            if root in mod.imports:
+                imp = mod.imports[root]
+                suffix = dotted[len(root) :]
+                return self._resolve_django_module_ref(imp + suffix)
+            return self._resolve_django_module_ref(dotted)
+        return None
+
     def _discover_django_routes(self, seen_route_ids: set[str]) -> None:
         url_helpers = {"path", "re_path", "url"}
+        url_mods: dict[str, tuple[ModuleIndex, list[ast.expr]]] = {}
         for mod in self.modules_by_file.values():
             entries = _extract_django_urlpatterns_items(mod)
-            if not entries:
-                continue
+            if entries:
+                url_mods[mod.module] = (mod, entries)
+        if not url_mods:
+            return
+
+        include_edges: dict[str, list[tuple[str, str]]] = {}
+        included_targets: set[str] = set()
+        for mod_name, (mod, entries) in url_mods.items():
             for item in entries:
                 if not isinstance(item, ast.Call):
                     continue
                 helper = self._callee_matches_django(item.func, mod, url_helpers)
                 if helper is None or len(item.args) < 2:
+                    continue
+                view_expr = item.args[1]
+                if not (
+                    isinstance(view_expr, ast.Call)
+                    and self._callee_matches_django(view_expr.func, mod, {"include"})
+                ):
+                    continue
+                raw_pat = _eval_str_expr(item.args[0], mod.string_consts)
+                if raw_pat is None:
+                    continue
+                target_mod = self._resolve_django_include_target(mod, view_expr)
+                if target_mod is None or target_mod.module not in url_mods:
+                    continue
+                is_regex = helper in ("re_path", "url")
+                prefix = _django_route_to_display_path(raw_pat, is_regex=is_regex)
+                prefix_clean = "" if prefix == "/" else prefix
+                include_edges.setdefault(mod_name, []).append(
+                    (target_mod.module, prefix_clean)
+                )
+                included_targets.add(target_mod.module)
+
+        mount_prefixes: dict[str, list[list[str]]] = {}
+        roots = [m for m in sorted(url_mods) if m not in included_targets] or sorted(url_mods)
+        queue: deque[tuple[str, list[str], frozenset[str]]] = deque()
+        for root_mod in roots:
+            mount_prefixes.setdefault(root_mod, []).append([])
+            queue.append((root_mod, [], frozenset({root_mod})))
+
+        while queue:
+            cur_mod, cur_prefixes, visited = queue.popleft()
+            for child_mod, edge_prefix in include_edges.get(cur_mod, []):
+                if child_mod in visited:
+                    continue
+                next_prefixes = [*cur_prefixes, edge_prefix] if edge_prefix else list(cur_prefixes)
+                mount_prefixes.setdefault(child_mod, []).append(next_prefixes)
+                queue.append((child_mod, next_prefixes, visited | {child_mod}))
+
+        for mod_name in sorted(url_mods):
+            mod, entries = url_mods[mod_name]
+            states = mount_prefixes.get(mod_name) or [[]]
+            for item in entries:
+                if not isinstance(item, ast.Call):
+                    continue
+                helper = self._callee_matches_django(item.func, mod, url_helpers)
+                if helper is None or len(item.args) < 2:
+                    continue
+                view_expr = item.args[1]
+                if isinstance(view_expr, ast.Call) and self._callee_matches_django(
+                    view_expr.func, mod, {"include"}
+                ):
                     continue
                 raw_pat = _eval_str_expr(item.args[0], mod.string_consts)
                 if raw_pat is None:
@@ -1084,8 +1216,7 @@ class RepositoryAnalyzer:
                     )
                     continue
                 is_regex = helper in ("re_path", "url")
-                display_path = _django_route_to_display_path(raw_pat, is_regex=is_regex)
-                view_expr = item.args[1]
+                local_path = _django_route_to_display_path(raw_pat, is_regex=is_regex)
                 dotted = _dotted_name(view_expr)
                 if not dotted:
                     continue
@@ -1098,30 +1229,35 @@ class RepositoryAnalyzer:
                     first_line = raw_doc.strip().splitlines()[0].strip()
                     if first_line:
                         doc_first = first_line
-                method = "ANY"
-                rid = _short_id(f"{method}:{display_path}:{mod.file}:{item.lineno}")
-                if rid in seen_route_ids:
-                    continue
-                seen_route_ids.add(rid)
-                summary = RouteSummary(
-                    id=rid,
-                    method=method,
-                    path=display_path,
-                    local_path=display_path,
-                    handler_name=sym.name,
-                    file=sym.file,
-                    line=sym.line,
-                    decorator_line=item.lineno,
-                    tags=[],
-                    summary=doc_first,
-                    is_async=isinstance(sym.node, ast.AsyncFunctionDef),
-                    framework="django",
-                    github_url=self.github_line_url(mod.file, item.lineno),
-                    prefix_chain=[],
+                methods = _extract_django_fbv_methods(
+                    sym, self.modules_by_name.get(sym.module, mod)
                 )
-                entry = RouteEntry(summary=summary, handler=sym, dependencies=[])
-                self.routes.append(entry)
-                self.routes_by_id[rid] = entry
+                for prefixes in states:
+                    full_path = _join_django_paths(prefixes, local_path)
+                    for method in methods:
+                        rid = _short_id(f"{method}:{full_path}:{mod.file}:{item.lineno}")
+                        if rid in seen_route_ids:
+                            continue
+                        seen_route_ids.add(rid)
+                        summary = RouteSummary(
+                            id=rid,
+                            method=method,
+                            path=full_path,
+                            local_path=local_path,
+                            handler_name=sym.name,
+                            file=sym.file,
+                            line=sym.line,
+                            decorator_line=item.lineno,
+                            tags=[],
+                            summary=doc_first,
+                            is_async=isinstance(sym.node, ast.AsyncFunctionDef),
+                            framework="django",
+                            github_url=self.github_line_url(mod.file, item.lineno),
+                            prefix_chain=[p for p in prefixes if p],
+                        )
+                        entry = RouteEntry(summary=summary, handler=sym, dependencies=[])
+                        self.routes.append(entry)
+                        self.routes_by_id[rid] = entry
 
     def _check_app_or_router_assign(
         self, mod: ModuleIndex, var_name: str, value: ast.expr, line: int

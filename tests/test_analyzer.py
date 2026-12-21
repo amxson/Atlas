@@ -1544,13 +1544,55 @@ def test_discovers_django_urlpatterns_fbvs():
     assert summary.frameworks == ["django"]
     paths = {r.path for r in summary.routes}
     assert "/health/" in paths
-    assert "/tasks/" in paths
-    assert any("slug" in p for p in paths)
+    assert "/api/v1/tasks/" in paths
+    assert any("slug" in p and p.startswith("/api/v1/reports/") for p in paths)
+
+    task_methods = {r.method for r in summary.routes if r.path == "/api/v1/tasks/"}
+    assert task_methods == {"GET", "POST"}
+    task_route = next(r for r in summary.routes if r.path == "/api/v1/tasks/")
+    assert task_route.prefix_chain == ["/api/v1/"]
 
     report_route = next(r for r in summary.routes if r.handler_name == "task_report")
     assert report_route.framework == "django"
     params = analyzer.extract_route_params(report_route.id)
     assert any(p.name == "slug" and p.source == "path" for p in params)
+
+
+def test_django_include_chains_converters_and_fbv_methods():
+    files = {
+        "root_urls.py": """
+from django.urls import include, path
+urlpatterns = [path("v2/", include(("nested.urls", "nested")))]
+""",
+        "nested/__init__.py": "",
+        "nested/urls.py": """
+from django.urls import path
+from nested import views
+urlpatterns = [
+    path("items/<uuid:item_id>/", views.item_detail),
+    path("ping/", views.ping),
+]
+""",
+        "nested/views.py": """
+from django.views.decorators.http import require_GET, require_http_methods
+
+@require_http_methods(["GET", "DELETE"])
+def item_detail(request, item_id):
+    return None
+
+@require_GET
+def ping(request):
+    return None
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("django-nested-id")
+    by_pair = {(r.method, r.path): r for r in summary.routes}
+    assert ("GET", "/v2/items/<uuid:item_id>/") in by_pair
+    assert ("DELETE", "/v2/items/<uuid:item_id>/") in by_pair
+    assert ("GET", "/v2/ping/") in by_pair
+    params = analyzer.extract_route_params(by_pair[("GET", "/v2/items/<uuid:item_id>/")].id)
+    assert any(p.name == "item_id" and p.source == "path" and p.annotation == "uuid" for p in params)
 
 
 
