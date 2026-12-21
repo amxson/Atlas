@@ -18,6 +18,8 @@ from atlas.models import (
     AnalysisSummary,
     RepoArchitecture,
     RepoDiagnosticsResponse,
+    RepoFileContent,
+    RepoFilesResponse,
     RepoOverview,
     RepoSchemasResponse,
     RouteComparison,
@@ -175,6 +177,20 @@ def create_app(
                 f'attachment; filename="{slug or "atlas"}_openapi.json"'
             )
         return JSONResponse(content=spec, headers=headers)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/files",
+        response_model=RepoFilesResponse,
+    )
+    async def repo_files(analysis_id: str) -> RepoFilesResponse:
+        return svc.list_files(analysis_id)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/file",
+        response_model=RepoFileContent,
+    )
+    async def repo_file(analysis_id: str, path: str = "") -> RepoFileContent:
+        return svc.get_file_content(analysis_id, path)
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

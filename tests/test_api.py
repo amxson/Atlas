@@ -540,6 +540,40 @@ def test_cli_diagnostics_and_export_openapi(tmp_path, capsys):
     assert exc.value.code == 1
 
 
+def test_repo_files_and_file_content_endpoints():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+    local = client.get("/api/local").json()
+    aid = local["analysis_id"]
+
+    files_res = client.get(f"/api/analyses/{aid}/files")
+    assert files_res.status_code == 200
+    paths = [f["path"] for f in files_res.json()["files"]]
+    assert "app/routers/books.py" in paths
+
+    file_res = client.get(f"/api/analyses/{aid}/file", params={"path": "app/routers/books.py"})
+    assert file_res.status_code == 200
+    payload = file_res.json()
+    assert payload["path"] == "app/routers/books.py"
+    assert len(payload["lines"]) > 5
+    assert payload["lines"][0]["num"] == 1
+    assert len(payload["routes"]) >= 1
+
+    # Path traversal and unknown files must return 404.
+    assert (
+        client.get(f"/api/analyses/{aid}/file", params={"path": "../../pyproject.toml"}).status_code
+        == 404
+    )
+    assert (
+        client.get(f"/api/analyses/{aid}/file", params={"path": "/etc/passwd"}).status_code
+        == 404
+    )
+    assert (
+        client.get(f"/api/analyses/{aid}/file", params={"path": "missing.py"}).status_code
+        == 404
+    )
+
+
 def test_route_report_html_endpoint():
     app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
     client = TestClient(app)

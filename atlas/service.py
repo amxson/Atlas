@@ -30,6 +30,9 @@ from atlas.models import (
     DependencyUsage,
     RepoArchitecture,
     RepoDiagnosticsResponse,
+    RepoFileContent,
+    RepoFilesResponse,
+    RepoFileSummary,
     RepoMetadata,
     RepoOverview,
     RepoSchemasResponse,
@@ -38,6 +41,7 @@ from atlas.models import (
     RouteGraph,
     RouteSearchMatch,
     RouteSearchResponse,
+    SourceLine,
     SymbolUsageItem,
     SymbolUsagesResponse,
 )
@@ -529,3 +533,55 @@ class AnalysisService:
         ]
         schemas = self.get_schemas(analysis_id).schemas
         return build_openapi_spec(cached.summary, details, schemas)
+
+    def list_files(self, analysis_id: str) -> RepoFilesResponse:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+        route_counts: dict[str, int] = {}
+        for r in cached.summary.routes:
+            route_counts[r.file] = route_counts.get(r.file, 0) + 1
+        items = [
+            RepoFileSummary(
+                path=rel,
+                line_count=len(src.splitlines()),
+                route_count=route_counts.get(rel, 0),
+            )
+            for rel, src in sorted(cached.analyzer.files.items())
+        ]
+        return RepoFilesResponse(files=items)
+
+    def get_file_content(self, analysis_id: str, file_path: str) -> RepoFileContent:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+        # Look up strictly by exact in-memory repository key; reject traversal or missing files.
+        cleaned = (file_path or "").replace("\\", "/").strip()
+        if not cleaned or cleaned.startswith("/") or ".." in cleaned.split("/"):
+            raise RepoNotFoundError("Requested file was not found in this analysis.")
+        src = cached.analyzer.files.get(cleaned)
+        if src is None:
+            raise RepoNotFoundError("Requested file was not found in this analysis.")
+        lines = [
+            SourceLine(num=idx, text=text)
+            for idx, text in enumerate(src.splitlines(), start=1)
+        ]
+        routes = [r for r in cached.summary.routes if r.file == cleaned]
+        gh_url = (
+            f"{cached.summary.repo.html_url}/blob/{cached.summary.repo.ref}/{cleaned}"
+            if cached.summary.repo.source_type == "github"
+            and cached.summary.repo.html_url
+            else None
+        )
+        return RepoFileContent(
+            path=cleaned,
+            lines=lines,
+            routes=routes,
+            github_url=gh_url,
+        )

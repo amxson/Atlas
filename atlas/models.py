@@ -339,3 +339,26 @@ class RepoDiagnosticsResponse(BaseModel):
     total: int = 0
     counts: dict[str, int] = Field(default_factory=dict)
     items: list[DiagnosticItem] = Field(default_factory=list)
+
+
+class RepoFileSummary(BaseModel):
+    """Summary entry for one parsed Python file in an analyzed repository."""
+
+    path: str
+    line_count: int
+    route_count: int = 0
+
+
+class RepoFilesResponse(BaseModel):
+    """List of all parsed Python files stored in memory for an analysis."""
+
+    files: list[RepoFileSummary] = Field(default_factory=list)
+
+
+class RepoFileContent(BaseModel):
+    """Read-only full source content for one analyzed repository file."""
+
+    path: str
+    lines: list[SourceLine] = Field(default_factory=list)
+    routes: list[RouteSummary] = Field(default_factory=list)
+    github_url: str | None = None
