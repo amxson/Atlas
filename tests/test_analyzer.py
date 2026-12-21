@@ -1532,6 +1532,27 @@ def create_app():
     assert ("exception_handler", "handle_404", "404") in hooks
 
 
+def test_discovers_django_urlpatterns_fbvs():
+    django_dir = Path(__file__).parent / "fixtures" / "django_tasks_api"
+    files = {
+        p.relative_to(django_dir).as_posix(): p.read_text(encoding="utf-8")
+        for p in django_dir.rglob("*.py")
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("django-fbv-id")
+
+    assert summary.frameworks == ["django"]
+    paths = {r.path for r in summary.routes}
+    assert "/health/" in paths
+    assert "/tasks/" in paths
+    assert any("slug" in p for p in paths)
+
+    report_route = next(r for r in summary.routes if r.handler_name == "task_report")
+    assert report_route.framework == "django"
+    params = analyzer.extract_route_params(report_route.id)
+    assert any(p.name == "slug" and p.source == "path" for p in params)
+
+
 
 
 

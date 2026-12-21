@@ -235,6 +235,41 @@ def _short_id(raw: str) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
+def _django_route_to_display_path(raw_pattern: str, is_regex: bool = False) -> str:
+    cleaned = raw_pattern or ""
+    if is_regex:
+        cleaned = cleaned.lstrip("^").rstrip("$")
+    cleaned = cleaned.strip("/")
+    return f"/{cleaned}/" if cleaned else "/"
+
+
+def _extract_django_urlpatterns_items(mod: ModuleIndex) -> list[ast.expr]:
+    items: list[ast.expr] = []
+    for stmt in mod.tree.body:
+        if (
+            isinstance(stmt, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "urlpatterns" for t in stmt.targets)
+            and isinstance(stmt.value, (ast.List, ast.Tuple))
+        ):
+            items.extend(stmt.value.elts)
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "urlpatterns"
+            and isinstance(stmt.value, (ast.List, ast.Tuple))
+        ):
+            items.extend(stmt.value.elts)
+        elif (
+            isinstance(stmt, ast.AugAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "urlpatterns"
+            and isinstance(stmt.op, ast.Add)
+            and isinstance(stmt.value, (ast.List, ast.Tuple))
+        ):
+            items.extend(stmt.value.elts)
+    return items
+
+
 def _normalize_path(path: str) -> str:
     cleaned = "/" + "/".join(part for part in path.split("/") if part)
     return cleaned or "/"
@@ -1012,6 +1047,81 @@ class RepositoryAnalyzer:
             imp = mod.imports[root]
             return "flask" in imp or imp.endswith(target_name)
         return dotted == target_name
+
+    def _callee_matches_django(
+        self, expr: ast.expr, mod: ModuleIndex, names: set[str]
+    ) -> str | None:
+        dotted = _dotted_name(expr)
+        if not dotted:
+            return None
+        leaf = dotted.split(".")[-1]
+        if leaf not in names:
+            return None
+        root = dotted.split(".")[0]
+        if root in mod.imports:
+            imp = mod.imports[root]
+            if "django" in imp or "rest_framework" in imp or imp.endswith(leaf):
+                return leaf
+            return None
+        return None
+
+    def _discover_django_routes(self, seen_route_ids: set[str]) -> None:
+        url_helpers = {"path", "re_path", "url"}
+        for mod in self.modules_by_file.values():
+            entries = _extract_django_urlpatterns_items(mod)
+            if not entries:
+                continue
+            for item in entries:
+                if not isinstance(item, ast.Call):
+                    continue
+                helper = self._callee_matches_django(item.func, mod, url_helpers)
+                if helper is None or len(item.args) < 2:
+                    continue
+                raw_pat = _eval_str_expr(item.args[0], mod.string_consts)
+                if raw_pat is None:
+                    self.warnings.append(
+                        f"Skipped dynamic Django URL pattern in {mod.file}:{item.lineno}"
+                    )
+                    continue
+                is_regex = helper in ("re_path", "url")
+                display_path = _django_route_to_display_path(raw_pat, is_regex=is_regex)
+                view_expr = item.args[1]
+                dotted = _dotted_name(view_expr)
+                if not dotted:
+                    continue
+                sym, _reason = self._resolve_dotted_in_module(mod, dotted)
+                if not isinstance(sym, FunctionRecord):
+                    continue
+                doc_first = None
+                raw_doc = ast.get_docstring(sym.node)
+                if raw_doc:
+                    first_line = raw_doc.strip().splitlines()[0].strip()
+                    if first_line:
+                        doc_first = first_line
+                method = "ANY"
+                rid = _short_id(f"{method}:{display_path}:{mod.file}:{item.lineno}")
+                if rid in seen_route_ids:
+                    continue
+                seen_route_ids.add(rid)
+                summary = RouteSummary(
+                    id=rid,
+                    method=method,
+                    path=display_path,
+                    local_path=display_path,
+                    handler_name=sym.name,
+                    file=sym.file,
+                    line=sym.line,
+                    decorator_line=item.lineno,
+                    tags=[],
+                    summary=doc_first,
+                    is_async=isinstance(sym.node, ast.AsyncFunctionDef),
+                    framework="django",
+                    github_url=self.github_line_url(mod.file, item.lineno),
+                    prefix_chain=[],
+                )
+                entry = RouteEntry(summary=summary, handler=sym, dependencies=[])
+                self.routes.append(entry)
+                self.routes_by_id[rid] = entry
 
     def _check_app_or_router_assign(
         self, mod: ModuleIndex, var_name: str, value: ast.expr, line: int
@@ -2019,6 +2129,8 @@ class RepositoryAnalyzer:
                         self.routes.append(entry)
                         self.routes_by_id[rid] = entry
 
+        self._discover_django_routes(seen_route_ids)
+
         self.routes.sort(
             key=lambda r: (
                 r.summary.path,
@@ -2553,6 +2665,11 @@ class RepositoryAnalyzer:
         ):
             path_names.add(pname)
             flask_converters[pname] = conv or "string"
+        for pname in re.findall(
+            r"\(\?P<([A-Za-z_][A-Za-z0-9_]*)>",
+            entry.summary.path,
+        ):
+            path_names.add(pname)
         args = handler.node.args
         pos_args = [*args.posonlyargs, *args.args]
         pos_defaults = [None] * (len(pos_args) - len(args.defaults)) + list(
