@@ -607,6 +607,44 @@ function handleRouteFilterChanged({ immediate = false } = {}) {
   }
 }
 
+function getRouteDiagnostics(routeId) {
+  const aid = state.analysis?.analysis_id;
+  if (!aid || !routeId) return [];
+  const data = state.diagCache.get(aid);
+  if (!data || !Array.isArray(data.items)) return [];
+  return data.items.filter((item) => item.route_id === routeId);
+}
+
+function summarizeRouteDiagBadge(items) {
+  if (!items.length) return null;
+  const errCount = items.filter((i) => i.severity === "error").length;
+  const warnCount = items.filter((i) => i.severity === "warning").length;
+  if (errCount > 0) {
+    return { sev: "error", label: `${errCount} err` };
+  }
+  if (warnCount > 0) {
+    return { sev: "warning", label: `${warnCount} warn` };
+  }
+  return { sev: "info", label: `${items.length} info` };
+}
+
+async function prefetchDiagnostics(analysisId) {
+  if (!analysisId || state.diagCache.has(analysisId)) return;
+  try {
+    const res = await fetch(`/api/analyses/${encodeURIComponent(analysisId)}/diagnostics`);
+    if (!res.ok) return;
+    const data = await res.json();
+    state.diagCache.set(analysisId, data);
+    if (state.analysis?.analysis_id !== analysisId) return;
+    renderRoutesList();
+    if (state.routeDetail?.route && state.routeDetail?.graph) {
+      renderRouteMetaStrip(state.routeDetail.route, state.routeDetail.graph);
+    }
+  } catch {
+    // Ignore background diagnostics prefetch errors.
+  }
+}
+
 function renderRoutesList() {
   const routes = state.analysis?.routes || [];
   const rawQuery = els.routeFilter.value || "";
@@ -691,6 +729,14 @@ function renderRoutesList() {
       depBadge.className = "deprecated-badge";
       depBadge.textContent = "DEPRECATED";
       top.appendChild(depBadge);
+    }
+    const diagBadgeMeta = summarizeRouteDiagBadge(getRouteDiagnostics(route.id));
+    if (diagBadgeMeta) {
+      const dBadge = document.createElement("span");
+      dBadge.className = `route-diag-badge is-${diagBadgeMeta.sev}`;
+      dBadge.textContent = diagBadgeMeta.label;
+      dBadge.title = "View static diagnostics in Overview";
+      top.appendChild(dBadge);
     }
 
     const sub = document.createElement("div");
@@ -929,6 +975,26 @@ function renderRouteMetaStrip(route, graph) {
   addChip("", `${resolvedCount} resolved`, "is-resolved");
   if (unresolvedCount > 0) {
     addChip("", `${unresolvedCount} unresolved`, "is-unresolved");
+  }
+  const routeDiags = getRouteDiagnostics(route.id);
+  const diagBadgeMeta = summarizeRouteDiagBadge(routeDiags);
+  if (diagBadgeMeta) {
+    const diagBtn = document.createElement("button");
+    diagBtn.type = "button";
+    diagBtn.className = `meta-chip meta-chip-diag is-${diagBadgeMeta.sev}`;
+    diagBtn.textContent = `${routeDiags.length} diag (${diagBadgeMeta.label})`;
+    diagBtn.title = "Open Diagnostics tab in Overview";
+    diagBtn.addEventListener("click", () => {
+      state.overviewTab = "diagnostics";
+      state.diagFilter = "all";
+      for (const b of document.querySelectorAll("[data-diag-severity]")) {
+        const active = b.dataset.diagSeverity === "all";
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-pressed", String(active));
+      }
+      setOverviewOpen(true);
+    });
+    strip.appendChild(diagBtn);
   }
 
   strip.hidden = strip.childElementCount === 0;
@@ -1304,6 +1370,7 @@ async function applyAnalysisSummary(
   }
 
   renderRoutesList();
+  prefetchDiagnostics(data.analysis_id);
   if (data.routes.length > 0) {
     const targetRoute =
       initialRouteId && data.routes.some((r) => r.id === initialRouteId)

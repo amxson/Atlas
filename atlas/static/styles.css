@@ -2145,6 +2145,44 @@ button:disabled {
   line-height: 1.35;
 }
 
+.route-diag-badge {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 0.61rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  flex-shrink: 0;
+}
+
+.route-diag-badge.is-error,
+.meta-chip-diag.is-error {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.route-diag-badge.is-warning,
+.meta-chip-diag.is-warning {
+  background: #fef9ec;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.route-diag-badge.is-info,
+.meta-chip-diag.is-info {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.meta-chip-diag {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-weight: 600;
+}
+
 .overview-schema-left {
   display: inline-flex;
   align-items: center;
