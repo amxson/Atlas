@@ -2183,6 +2183,54 @@ button:disabled {
   font-weight: 600;
 }
 
+.file-viewer-modal-card {
+  width: min(920px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-viewer-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 0 10px;
+}
+
+.file-route-chip {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.file-route-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.file-viewer-code {
+  flex: 1 1 auto;
+  max-height: 64vh;
+  overflow: auto;
+  margin: 0;
+}
+
+.file-viewer-code .file-line {
+  display: flex;
+  gap: 10px;
+  padding: 0 6px;
+  white-space: pre;
+}
+
+.file-viewer-code .file-line.is-highlighted {
+  background: rgba(194, 65, 12, 0.28);
+}
+
 .overview-schema-left {
   display: inline-flex;
   align-items: center;

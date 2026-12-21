@@ -106,7 +106,14 @@ const els = {
   graphWrap: document.getElementById("graph-svg-wrap"),
   evidenceKind: document.getElementById("evidence-kind"),
   evidenceTitle: document.getElementById("evidence-title"),
+  viewFileBtn: document.getElementById("view-file-btn"),
   copyLocationBtn: document.getElementById("copy-location-btn"),
+  fileViewerModal: document.getElementById("file-viewer-modal"),
+  fileViewerTitle: document.getElementById("file-viewer-title"),
+  fileViewerGithubLink: document.getElementById("file-viewer-github-link"),
+  fileViewerRoutes: document.getElementById("file-viewer-routes"),
+  fileViewerCode: document.getElementById("file-viewer-code"),
+  fileViewerClose: document.getElementById("file-viewer-close"),
   copyGithubBtn: document.getElementById("copy-github-btn"),
   evidenceGithubLink: document.getElementById("evidence-github-link"),
   evidenceMeta: document.getElementById("evidence-meta"),
@@ -151,6 +158,8 @@ const state = {
   snippetTab: "call",
   currentLocation: "",
   currentGithubUrl: "",
+  currentFilePath: "",
+  currentFileLine: 1,
   overviewCache: new Map(),
   archCache: new Map(),
   diagCache: new Map(),
@@ -377,7 +386,12 @@ function setEvidenceActions(file, line, githubUrl) {
   const loc = file ? `${file}:${line || 1}` : "";
   state.currentLocation = loc;
   state.currentGithubUrl = githubUrl || "";
+  state.currentFilePath = file || "";
+  state.currentFileLine = Number(line) || 1;
 
+  if (els.viewFileBtn) {
+    els.viewFileBtn.hidden = !file;
+  }
   els.copyLocationBtn.hidden = !loc;
   els.copyLocationBtn.textContent = "Copy file:line";
   els.copyLocationBtn.classList.remove("is-copied");
@@ -1446,6 +1460,97 @@ els.sampleBtn.addEventListener("click", () => {
 });
 
 els.errorDismiss.addEventListener("click", clearError);
+function setFileViewerOpen(open) {
+  if (!els.fileViewerModal) return;
+  els.fileViewerModal.hidden = !open;
+}
+
+async function openFileViewer(filePath, highlightLine = 1) {
+  const aid = state.analysis?.analysis_id;
+  if (!aid || !filePath || !els.fileViewerModal || !els.fileViewerCode) return;
+  els.fileViewerTitle.textContent = `${filePath}:${highlightLine}`;
+  els.fileViewerCode.textContent = "Loading source file…";
+  if (els.fileViewerRoutes) {
+    els.fileViewerRoutes.innerHTML = "";
+    els.fileViewerRoutes.hidden = true;
+  }
+  if (els.fileViewerGithubLink) {
+    els.fileViewerGithubLink.hidden = true;
+  }
+  setFileViewerOpen(true);
+
+  try {
+    const res = await fetch(
+      `/api/analyses/${encodeURIComponent(aid)}/file?path=${encodeURIComponent(filePath)}`
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      els.fileViewerCode.textContent = data.detail || "Could not load file.";
+      return;
+    }
+    if (data.github_url && els.fileViewerGithubLink) {
+      els.fileViewerGithubLink.href = `${data.github_url}#L${highlightLine}`;
+      els.fileViewerGithubLink.hidden = false;
+    }
+    if (els.fileViewerRoutes && Array.isArray(data.routes) && data.routes.length > 0) {
+      els.fileViewerRoutes.hidden = false;
+      for (const r of data.routes) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "file-route-chip";
+        chip.textContent = `${r.method} ${r.path}`;
+        chip.title = `Jump to route (line ${r.decorator_line})`;
+        chip.addEventListener("click", () => {
+          setFileViewerOpen(false);
+          selectRoute(r.id);
+        });
+        els.fileViewerRoutes.appendChild(chip);
+      }
+    }
+    els.fileViewerCode.innerHTML = "";
+    let hlRow = null;
+    for (const ln of data.lines || []) {
+      const row = document.createElement("div");
+      const isHl = ln.num === highlightLine;
+      row.className = `code-line file-line${isHl ? " is-highlighted" : ""}`;
+      row.dataset.line = String(ln.num);
+      const numSpan = document.createElement("span");
+      numSpan.className = "line-num";
+      numSpan.textContent = String(ln.num);
+      const textSpan = document.createElement("span");
+      textSpan.className = "line-text";
+      textSpan.textContent = ln.text;
+      row.appendChild(numSpan);
+      row.appendChild(textSpan);
+      els.fileViewerCode.appendChild(row);
+      if (isHl) hlRow = row;
+    }
+    if (hlRow) {
+      hlRow.scrollIntoView({ block: "center" });
+    }
+  } catch (err) {
+    els.fileViewerCode.textContent = `Failed loading file: ${err.message}`;
+  }
+}
+
+if (els.viewFileBtn) {
+  els.viewFileBtn.addEventListener("click", () => {
+    if (state.currentFilePath) {
+      openFileViewer(state.currentFilePath, state.currentFileLine);
+    }
+  });
+}
+if (els.fileViewerClose) {
+  els.fileViewerClose.addEventListener("click", () => setFileViewerOpen(false));
+}
+if (els.fileViewerModal) {
+  els.fileViewerModal.addEventListener("click", (e) => {
+    if (e.target === els.fileViewerModal) {
+      setFileViewerOpen(false);
+    }
+  });
+}
+
 els.copyLocationBtn.addEventListener("click", () =>
   copyTextWithFeedback(els.copyLocationBtn, state.currentLocation, "Copy file:line")
 );
@@ -2430,6 +2535,12 @@ els.shortcutsModal.addEventListener("click", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (els.fileViewerModal && !els.fileViewerModal.hidden && e.key === "Escape") {
+    e.preventDefault();
+    setFileViewerOpen(false);
+    return;
+  }
 
   if (els.compareModal && !els.compareModal.hidden && e.key === "Escape") {
     e.preventDefault();

@@ -283,6 +283,15 @@
             </div>
             <div class="evidence-actions">
               <button
+                id="view-file-btn"
+                type="button"
+                class="btn-ghost"
+                title="Open full source file"
+                hidden
+              >
+                View file
+              </button>
+              <button
                 id="copy-location-btn"
                 type="button"
                 class="btn-ghost"
@@ -445,6 +454,31 @@
             <ul id="overview-diagnostics" class="overview-diagnostics"></ul>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div id="file-viewer-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="file-viewer-title" hidden>
+      <div class="modal-card file-viewer-modal-card">
+        <div class="modal-head">
+          <h2 id="file-viewer-title" class="mono-meta">Source File</h2>
+          <div class="modal-head-actions">
+            <a
+              id="file-viewer-github-link"
+              class="github-link"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+              hidden
+            >
+              Open on GitHub ↗
+            </a>
+            <button id="file-viewer-close" type="button" class="btn-ghost" aria-label="Close file viewer">
+              Close
+            </button>
+          </div>
+        </div>
+        <div id="file-viewer-routes" class="file-viewer-routes" hidden></div>
+        <pre id="file-viewer-code" class="code-block file-viewer-code"></pre>
       </div>
     </div>
 
