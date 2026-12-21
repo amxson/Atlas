@@ -1615,6 +1615,42 @@ def test_django_cbv_and_drf_router_viewset_and_action():
     assert by_pair[("POST", "/api/v1/boards/<pk>/archive/")].handler_name == "BoardViewSet.archive"
 
 
+def test_indexes_drf_serializers_and_attaches_to_routes():
+    django_dir = Path(__file__).parent / "fixtures" / "django_tasks_api"
+    files = {
+        p.relative_to(django_dir).as_posix(): p.read_text(encoding="utf-8")
+        for p in django_dir.rglob("*.py")
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("django-ser-id")
+
+    by_name = {s.name: s for s in analyzer.schemas_by_qualname.values()}
+    assert "TaskSerializer" in by_name
+    assert by_name["TaskSerializer"].kind == "drf"
+    t_fields = {f.name: f for f in by_name["TaskSerializer"].fields}
+    assert t_fields["title"].annotation == "CharField"
+    assert t_fields["title"].required is True
+    assert t_fields["done"].required is False
+    assert t_fields["priority"].required is False
+    assert "id" in t_fields  # picked up from Meta.fields
+
+    assert "BoardSerializer" in by_name
+    assert by_name["BoardSerializer"].kind == "drf"
+
+    detail_route = next(
+        r for r in summary.routes if r.handler_name == "TaskDetailView.get"
+    )
+    attached = analyzer.extract_route_schemas(detail_route.id)
+    assert [s.name for s in attached] == ["TaskSerializer"]
+
+    archive_route = next(
+        r for r in summary.routes if r.handler_name == "BoardViewSet.archive"
+    )
+    assert [s.name for s in analyzer.extract_route_schemas(archive_route.id)] == [
+        "BoardSerializer"
+    ]
+
+
 
 
 

@@ -173,7 +173,7 @@ class SchemaModel(BaseModel):
 
     name: str
     qualname: str
-    kind: Literal["pydantic", "sqlmodel", "dataclass", "typeddict"]
+    kind: Literal["pydantic", "sqlmodel", "dataclass", "typeddict", "drf"]
     bases: list[str] = Field(default_factory=list)
     fields: list[SchemaField] = Field(default_factory=list)
     file: str

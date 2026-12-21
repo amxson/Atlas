@@ -832,6 +832,8 @@ class RepositoryAnalyzer:
                 return "sqlmodel"
             if tail == "TypedDict":
                 return "typeddict"
+            if tail in ("Serializer", "ModelSerializer", "HyperlinkedModelSerializer"):
+                return "drf"
 
         mod = self.modules_by_name.get(cls.module)
         if mod is not None:
@@ -913,6 +915,69 @@ class RepositoryAnalyzer:
                 default=default_text,
                 required=required,
             )
+
+        # DRF Serializer fields: `title = serializers.CharField(...)` and `class Meta: fields = (...)`
+        for item in cls.node.body:
+            if (
+                isinstance(item, ast.Assign)
+                and len(item.targets) == 1
+                and isinstance(item.targets[0], ast.Name)
+                and isinstance(item.value, ast.Call)
+            ):
+                fname = item.targets[0].id
+                if fname.startswith("_") or fname in ("Meta", "serializer_class"):
+                    continue
+                callee = _dotted_name(item.value.func)
+                if not callee:
+                    continue
+                leaf = callee.rsplit(".", 1)[-1]
+                if not (leaf.endswith("Field") or leaf.endswith("Serializer")) or leaf == "Field":
+                    continue
+                required = True
+                default_text = None
+                for kw in item.value.keywords:
+                    if kw.arg == "required" and isinstance(kw.value, ast.Constant):
+                        if kw.value.value is False:
+                            required = False
+                    elif kw.arg == "read_only" and isinstance(kw.value, ast.Constant):
+                        if kw.value.value is True:
+                            required = False
+                    elif kw.arg == "default":
+                        required = False
+                        try:
+                            raw_def = ast.unparse(kw.value).strip()
+                            default_text = (
+                                raw_def if len(raw_def) <= 48 else raw_def[:45] + "..."
+                            )
+                        except Exception:
+                            default_text = None
+                fields_by_name[fname] = SchemaField(
+                    name=fname,
+                    annotation=leaf,
+                    default=default_text,
+                    required=required,
+                )
+            elif isinstance(item, ast.ClassDef) and item.name == "Meta":
+                for meta_stmt in item.body:
+                    if (
+                        isinstance(meta_stmt, ast.Assign)
+                        and any(
+                            isinstance(t, ast.Name) and t.id == "fields"
+                            for t in meta_stmt.targets
+                        )
+                    ):
+                        meta_fields = _eval_str_list(
+                            meta_stmt.value, mod.string_consts if mod else {}
+                        )
+                        for mf in meta_fields:
+                            if mf == "__all__" or mf in fields_by_name:
+                                continue
+                            fields_by_name[mf] = SchemaField(
+                                name=mf,
+                                annotation=None,
+                                default=None,
+                                required=True,
+                            )
 
         return list(fields_by_name.values())
 
@@ -3232,6 +3297,33 @@ class RepositoryAnalyzer:
         for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
             if arg.annotation is not None:
                 self._collect_schemas_from_expr(mod, arg.annotation, found)
+
+        # DRF CBV / ViewSet `serializer_class = ...` and `get_serializer_class()` returns
+        if handler.class_qualname and handler.class_qualname in self.classes_by_qualname:
+            owner_cls = self.classes_by_qualname[handler.class_qualname]
+            cls_mod = self.modules_by_name.get(owner_cls.module, mod)
+            for stmt in owner_cls.node.body:
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and any(
+                        isinstance(t, ast.Name) and t.id == "serializer_class"
+                        for t in stmt.targets
+                    )
+                ):
+                    self._collect_schemas_from_expr(cls_mod, stmt.value, found)
+            get_ser = self._lookup_class_method(owner_cls, "get_serializer_class")
+            if get_ser is not None:
+                _, gsc_fn = get_ser
+                gsc_mod = self.modules_by_name.get(gsc_fn.module, cls_mod)
+                for bstmt in _iter_body_statements(gsc_fn.node.body):
+                    if isinstance(bstmt, ast.Return) and bstmt.value is not None:
+                        self._collect_schemas_from_expr(gsc_mod, bstmt.value, found)
+
+        # Direct serializer instantiation inside Django/DRF handlers (e.g. `TaskSerializer(data=...)`)
+        if entry.summary.framework == "django":
+            for bstmt in _iter_body_statements(handler.node.body):
+                for call in _iter_expr_calls_in_order(bstmt):
+                    self._collect_schemas_from_expr(mod, call.func, found)
 
         return list(found.values())
 
