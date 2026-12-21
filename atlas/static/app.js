@@ -43,10 +43,13 @@ const els = {
   overviewBtn: document.getElementById("overview-btn"),
   overviewModal: document.getElementById("overview-modal"),
   overviewClose: document.getElementById("overview-close"),
+  overviewOpenapiBtn: document.getElementById("overview-openapi-btn"),
   overviewMethods: document.getElementById("overview-methods"),
   overviewCoverage: document.getElementById("overview-coverage"),
   overviewDeps: document.getElementById("overview-deps"),
   overviewSchemas: document.getElementById("overview-schemas"),
+  overviewDiagnostics: document.getElementById("overview-diagnostics"),
+  overviewDiagSummary: document.getElementById("overview-diag-summary"),
   overviewArchMeta: document.getElementById("overview-arch-meta"),
   overviewArchWrap: document.getElementById("overview-arch-wrap"),
   hooksBox: document.getElementById("hooks-box"),
@@ -150,6 +153,8 @@ const state = {
   currentGithubUrl: "",
   overviewCache: new Map(),
   archCache: new Map(),
+  diagCache: new Map(),
+  diagFilter: "all",
   overviewTab: "summary",
   graphFocused: false,
   usagesCache: new Map(),
@@ -1621,6 +1626,97 @@ function setOverviewTab(tab) {
   }
   if (state.overviewTab === "architecture") {
     loadAndRenderArchitecture();
+  } else if (state.overviewTab === "diagnostics") {
+    loadAndRenderDiagnostics();
+  }
+}
+
+function renderDiagnosticsList(data) {
+  const listEl = els.overviewDiagnostics;
+  const summaryEl = els.overviewDiagSummary;
+  if (!listEl) return;
+  listEl.innerHTML = "";
+  const counts = data?.counts || {};
+  if (summaryEl) {
+    summaryEl.textContent = `${counts.error || 0} err · ${counts.warning || 0} warn · ${counts.info || 0} info`;
+  }
+  const allItems = Array.isArray(data?.items) ? data.items : [];
+  const filtered =
+    state.diagFilter === "all"
+      ? allItems
+      : allItems.filter((item) => item.severity === state.diagFilter);
+  if (filtered.length === 0) {
+    const li = document.createElement("li");
+    li.className = "muted";
+    li.textContent =
+      allItems.length === 0
+        ? "No static diagnostics reported."
+        : `No ${state.diagFilter} findings.`;
+    listEl.appendChild(li);
+    return;
+  }
+  for (const item of filtered) {
+    const li = document.createElement("li");
+    const row = document.createElement(item.route_id ? "button" : "div");
+    if (item.route_id) {
+      row.type = "button";
+    }
+    row.className = `diag-row${item.route_id ? " diag-row-clickable" : ""}`;
+    const head = document.createElement("div");
+    head.className = "diag-row-head";
+    const sev = document.createElement("span");
+    sev.className = `diag-sev diag-sev-${item.severity}`;
+    sev.textContent = item.severity.toUpperCase();
+    const code = document.createElement("code");
+    code.className = "diag-code";
+    code.textContent = item.code;
+    const loc = document.createElement("span");
+    loc.className = "diag-loc";
+    loc.textContent = `${item.file}:${item.line}`;
+    head.appendChild(sev);
+    head.appendChild(code);
+    head.appendChild(loc);
+    const msg = document.createElement("div");
+    msg.className = "diag-msg";
+    msg.textContent = item.message;
+    row.appendChild(head);
+    row.appendChild(msg);
+    if (item.route_id) {
+      row.addEventListener("click", () => {
+        setOverviewOpen(false);
+        selectRoute(item.route_id);
+      });
+    }
+    li.appendChild(row);
+    listEl.appendChild(li);
+  }
+}
+
+async function loadAndRenderDiagnostics() {
+  const aid = state.analysis?.analysis_id;
+  if (!aid) return;
+  if (state.diagCache.has(aid)) {
+    renderDiagnosticsList(state.diagCache.get(aid));
+    return;
+  }
+  if (els.overviewDiagnostics) {
+    els.overviewDiagnostics.innerHTML = '<li class="muted">Running diagnostics…</li>';
+  }
+  try {
+    const res = await fetch(`/api/analyses/${encodeURIComponent(aid)}/diagnostics`);
+    const data = await res.json();
+    if (!res.ok) {
+      if (els.overviewDiagnostics) {
+        els.overviewDiagnostics.innerHTML = '<li class="muted">Could not load diagnostics.</li>';
+      }
+      return;
+    }
+    state.diagCache.set(aid, data);
+    renderDiagnosticsList(data);
+  } catch (_err) {
+    if (els.overviewDiagnostics) {
+      els.overviewDiagnostics.innerHTML = '<li class="muted">Failed to load diagnostics.</li>';
+    }
   }
 }
 
@@ -2044,6 +2140,32 @@ if (els.overviewBtn) {
 }
 if (els.overviewClose) {
   els.overviewClose.addEventListener("click", () => setOverviewOpen(false));
+}
+if (els.overviewOpenapiBtn) {
+  els.overviewOpenapiBtn.addEventListener("click", () => {
+    const aid = state.analysis?.analysis_id;
+    if (!aid) return;
+    const link = document.createElement("a");
+    link.href = `/api/analyses/${encodeURIComponent(aid)}/openapi.json?download=1`;
+    link.download = `${state.analysis?.repo?.repo || "atlas"}_openapi.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  });
+}
+for (const btn of document.querySelectorAll("[data-diag-severity]")) {
+  btn.addEventListener("click", () => {
+    state.diagFilter = btn.dataset.diagSeverity || "all";
+    for (const other of document.querySelectorAll("[data-diag-severity]")) {
+      const active = other === btn;
+      other.classList.toggle("is-active", active);
+      other.setAttribute("aria-pressed", String(active));
+    }
+    const aid = state.analysis?.analysis_id;
+    if (aid && state.diagCache.has(aid)) {
+      renderDiagnosticsList(state.diagCache.get(aid));
+    }
+  });
 }
 for (const btn of document.querySelectorAll("[data-overview-tab]")) {
   btn.addEventListener("click", () => {
