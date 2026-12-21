@@ -474,6 +474,23 @@ def test_django_fixture_html_report_and_framework_badge():
     assert "DRF" in doc
 
 
+def test_repo_diagnostics_endpoint():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+    local = client.get("/api/local").json()
+    aid = local["analysis_id"]
+
+    res = client.get(f"/api/analyses/{aid}/diagnostics")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total"] == len(body["items"])
+    assert set(body["counts"].keys()) >= {"error", "warning", "info"}
+    assert body["total"] >= 1
+
+    missing = client.get("/api/analyses/nope/diagnostics")
+    assert missing.status_code == 404
+
+
 def test_route_report_html_endpoint():
     app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
     client = TestClient(app)

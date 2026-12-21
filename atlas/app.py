@@ -17,6 +17,7 @@ from atlas.github import AtlasError, RepoNotFoundError
 from atlas.models import (
     AnalysisSummary,
     RepoArchitecture,
+    RepoDiagnosticsResponse,
     RepoOverview,
     RepoSchemasResponse,
     RouteComparison,
@@ -151,6 +152,13 @@ def create_app(
         analysis_id: str, left: str, right: str
     ) -> RouteComparison:
         return svc.compare_routes(analysis_id, left, right)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/diagnostics",
+        response_model=RepoDiagnosticsResponse,
+    )
+    async def repo_diagnostics(analysis_id: str) -> RepoDiagnosticsResponse:
+        return svc.get_diagnostics(analysis_id)
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

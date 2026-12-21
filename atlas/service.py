@@ -9,6 +9,7 @@ from typing import Callable
 import uuid
 
 from atlas.analyzer import RepositoryAnalyzer
+from atlas.diagnostics import run_diagnostics
 from atlas.github import (
     MAX_PYTHON_FILES,
     MAX_SINGLE_FILE_BYTES,
@@ -27,6 +28,7 @@ from atlas.models import (
     ArchitectureNode,
     DependencyUsage,
     RepoArchitecture,
+    RepoDiagnosticsResponse,
     RepoMetadata,
     RepoOverview,
     RepoSchemasResponse,
@@ -496,3 +498,20 @@ class AnalysisService:
             left_only_params=sorted(left_params - right_params),
             right_only_params=sorted(right_params - left_params),
         )
+
+    def get_diagnostics(self, analysis_id: str) -> RepoDiagnosticsResponse:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+        graphs: dict[str, RouteGraph] = {}
+        return_anns: dict[str, str | None] = {}
+        for route in cached.summary.routes:
+            graphs[route.id] = self._get_or_build_graph(cached, route.id)
+            entry = cached.analyzer.routes_by_id.get(route.id)
+            return_anns[route.id] = (
+                entry.handler.return_annotation if entry is not None else None
+            )
+        return run_diagnostics(cached.summary.routes, graphs, return_anns)
