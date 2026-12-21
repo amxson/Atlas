@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
@@ -121,6 +122,21 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="MIN_PCT",
         help="Fail with exit code 1 if resolved node coverage percentage for --dir is below MIN_PCT.",
     )
+    parser.add_argument(
+        "--diagnostics",
+        action="store_true",
+        help="Print static diagnostic findings for --dir and exit.",
+    )
+    parser.add_argument(
+        "--fail-on-errors",
+        action="store_true",
+        help="When used with --diagnostics, exit with code 1 if any error-severity finding is reported.",
+    )
+    parser.add_argument(
+        "--export-openapi",
+        action="store_true",
+        help="Print a static OpenAPI 3.1.0 JSON specification for --dir and exit.",
+    )
     return parser
 
 
@@ -160,6 +176,8 @@ def main(argv: list[str] | None = None) -> None:
         or args.architecture
         or args.usages is not None
         or args.check_coverage is not None
+        or args.diagnostics
+        or args.export_openapi
         or args.export_mermaid is not None
         or args.export_json is not None
         or args.export_markdown is not None
@@ -256,6 +274,27 @@ def main(argv: list[str] | None = None) -> None:
                     file=sys.stderr,
                 )
                 raise SystemExit(1)
+            return
+
+        if args.diagnostics:
+            diag = svc.get_diagnostics(summary.analysis_id)
+            print(
+                f"Diagnostics: {diag.total} total "
+                f"(error:{diag.counts.get('error', 0)}, "
+                f"warning:{diag.counts.get('warning', 0)}, "
+                f"info:{diag.counts.get('info', 0)})"
+            )
+            for item in diag.items:
+                print(
+                    f"  [{item.severity.upper()}] {item.code} — {item.message} ({item.file}:{item.line})"
+                )
+            if args.fail_on_errors and diag.counts.get("error", 0) > 0:
+                raise SystemExit(1)
+            return
+
+        if args.export_openapi:
+            spec = svc.get_openapi_spec(summary.analysis_id)
+            _emit_output(json.dumps(spec, indent=2), args.out)
             return
 
         if args.export_html is not None:

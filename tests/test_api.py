@@ -512,6 +512,34 @@ def test_repo_openapi_endpoint():
     assert missing.status_code == 404
 
 
+def test_cli_diagnostics_and_export_openapi(tmp_path, capsys):
+    import json
+    from atlas.__main__ import main
+
+    main(["--dir", str(FIXTURE_DIR), "--diagnostics"])
+    diag_out = capsys.readouterr().out
+    assert "Diagnostics:" in diag_out
+
+    spec_file = tmp_path / "openapi.json"
+    main(["--dir", str(FIXTURE_DIR), "--export-openapi", "--out", str(spec_file)])
+    assert spec_file.exists()
+    spec = json.loads(spec_file.read_text(encoding="utf-8"))
+    assert spec["openapi"] == "3.1.0"
+    assert "/api/v1/books/{book_id}" in spec["paths"]
+
+    dup_dir = tmp_path / "dup_app"
+    dup_dir.mkdir()
+    (dup_dir / "main.py").write_text(
+        "from fastapi import FastAPI\napp = FastAPI()\n"
+        "@app.get('/dup')\ndef a(): return 1\n"
+        "@app.get('/dup')\ndef b(): return 2\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["--dir", str(dup_dir), "--diagnostics", "--fail-on-errors"])
+    assert exc.value.code == 1
+
+
 def test_route_report_html_endpoint():
     app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
     client = TestClient(app)
