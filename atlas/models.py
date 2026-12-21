@@ -317,3 +317,25 @@ class RouteComparison(BaseModel):
     shared_params: list[str] = Field(default_factory=list)
     left_only_params: list[str] = Field(default_factory=list)
     right_only_params: list[str] = Field(default_factory=list)
+
+
+class DiagnosticItem(BaseModel):
+    """One deterministic static check finding for a route or repository."""
+
+    severity: Literal["error", "warning", "info"]
+    code: str
+    message: str
+    route_id: str | None = None
+    method: str | None = None
+    path: str | None = None
+    file: str
+    line: int
+    github_url: str | None = None
+
+
+class RepoDiagnosticsResponse(BaseModel):
+    """Aggregated static diagnostic findings for an analyzed repository."""
+
+    total: int = 0
+    counts: dict[str, int] = Field(default_factory=dict)
+    items: list[DiagnosticItem] = Field(default_factory=list)

@@ -1,0 +1,189 @@
+"""Deterministic static diagnostics for analyzed FastAPI, Flask, and Django routes."""
+
+from __future__ import annotations
+
+import re
+
+from atlas.models import (
+    DiagnosticItem,
+    RepoDiagnosticsResponse,
+    RouteGraph,
+    RouteSummary,
+)
+
+_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+_AUTH_HINT_RE = re.compile(
+    r"(auth|perm|token|login|user|admin|role|oauth|jwt|bearer|api_?key|security|scope|owner|credential|session)",
+    re.IGNORECASE,
+)
+
+_SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
+
+
+def _normalize_route_key(method: str, path: str) -> tuple[str, str]:
+    normalized = re.sub(r"<(?:[A-Za-z_][A-Za-z0-9_]*:)?([A-Za-z_][A-Za-z0-9_]*)>", r"{\1}", path)
+    normalized = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*):[^}]+\}", r"{\1}", normalized)
+    if len(normalized) > 1:
+        normalized = normalized.rstrip("/")
+    return (method.upper(), normalized or "/")
+
+
+def _has_auth_dependency(graph: RouteGraph) -> bool:
+    for node in graph.nodes:
+        if node.kind == "route":
+            continue
+        if node.kind == "dependency" or node.kind == "unresolved":
+            if _AUTH_HINT_RE.search(node.label) or _AUTH_HINT_RE.search(node.qualname):
+                return True
+    for edge in graph.edges:
+        if edge.kind in ("depends", "unresolved_depends") and _AUTH_HINT_RE.search(
+            edge.code
+        ):
+            return True
+    return False
+
+
+def _is_204_status(status_code: str | None) -> bool:
+    if not status_code:
+        return False
+    return "204" in status_code or "NO_CONTENT" in status_code.upper()
+
+
+def run_diagnostics(
+    routes: list[RouteSummary],
+    graphs_by_route_id: dict[str, RouteGraph],
+    return_annotations: dict[str, str | None] | None = None,
+) -> RepoDiagnosticsResponse:
+    """Evaluate static checks across routes and return sorted findings."""
+    items: list[DiagnosticItem] = []
+    seen_keys: dict[tuple[str, str], list[RouteSummary]] = {}
+    ret_anns = return_annotations or {}
+
+    for route in routes:
+        key = _normalize_route_key(route.method, route.path)
+        seen_keys.setdefault(key, []).append(route)
+
+    for (method, norm_path), group in seen_keys.items():
+        if len(group) < 2:
+            continue
+        for route in group:
+            others = [
+                f"{r.file}:{r.decorator_line}" for r in group if r.id != route.id
+            ]
+            items.append(
+                DiagnosticItem(
+                    severity="error",
+                    code="duplicate_route",
+                    message=f"Duplicate route {method} {norm_path} also defined at {', '.join(others[:2])}.",
+                    route_id=route.id,
+                    method=route.method,
+                    path=route.path,
+                    file=route.file,
+                    line=route.decorator_line,
+                    github_url=route.github_url,
+                )
+            )
+
+    for route in routes:
+        graph = graphs_by_route_id.get(route.id)
+        if route.deprecated:
+            items.append(
+                DiagnosticItem(
+                    severity="info",
+                    code="deprecated_route",
+                    message=f"Route {route.method} {route.path} is marked deprecated.",
+                    route_id=route.id,
+                    method=route.method,
+                    path=route.path,
+                    file=route.file,
+                    line=route.decorator_line,
+                    github_url=route.github_url,
+                )
+            )
+
+        if (
+            route.framework == "fastapi"
+            and route.method in ("GET", "POST", "PUT", "PATCH")
+            and not _is_204_status(route.status_code)
+            and not route.response_model
+            and not ret_anns.get(route.id)
+        ):
+            items.append(
+                DiagnosticItem(
+                    severity="info",
+                    code="missing_response_model",
+                    message=f"FastAPI route {route.method} {route.path} has no response_model or return annotation.",
+                    route_id=route.id,
+                    method=route.method,
+                    path=route.path,
+                    file=route.file,
+                    line=route.decorator_line,
+                    github_url=route.github_url,
+                )
+            )
+
+        if graph is None:
+            continue
+
+        downstream = [n for n in graph.nodes if n.kind != "route"]
+        resolved_count = sum(1 for n in downstream if n.resolved)
+        unresolved_count = len(downstream) - resolved_count
+
+        if route.method in _WRITE_METHODS and not _has_auth_dependency(graph):
+            items.append(
+                DiagnosticItem(
+                    severity="warning",
+                    code="unprotected_write",
+                    message=f"Write route {route.method} {route.path} has no detected auth or permission dependency.",
+                    route_id=route.id,
+                    method=route.method,
+                    path=route.path,
+                    file=route.file,
+                    line=route.decorator_line,
+                    github_url=route.github_url,
+                )
+            )
+
+        if (
+            unresolved_count >= 3
+            and downstream
+            and (resolved_count / len(downstream)) < 0.5
+        ):
+            pct = round((resolved_count / len(downstream)) * 100)
+            items.append(
+                DiagnosticItem(
+                    severity="warning",
+                    code="high_unresolved_ratio",
+                    message=f"Only {pct}% of downstream nodes resolved ({resolved_count}/{len(downstream)}) for {route.method} {route.path}.",
+                    route_id=route.id,
+                    method=route.method,
+                    path=route.path,
+                    file=route.file,
+                    line=route.decorator_line,
+                    github_url=route.github_url,
+                )
+            )
+
+        if len(downstream) >= 8:
+            items.append(
+                DiagnosticItem(
+                    severity="info",
+                    code="high_fanout",
+                    message=f"Route {route.method} {route.path} fans out to {len(downstream)} downstream nodes.",
+                    route_id=route.id,
+                    method=route.method,
+                    path=route.path,
+                    file=route.file,
+                    line=route.decorator_line,
+                    github_url=route.github_url,
+                )
+            )
+
+    items.sort(
+        key=lambda d: (_SEVERITY_RANK.get(d.severity, 9), d.code, d.file, d.line)
+    )
+    counts = {"error": 0, "warning": 0, "info": 0}
+    for item in items:
+        counts[item.severity] = counts.get(item.severity, 0) + 1
+    return RepoDiagnosticsResponse(total=len(items), counts=counts, items=items)
