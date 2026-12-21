@@ -22,6 +22,7 @@ from atlas.github import (
     parse_github_url,
 )
 from atlas.lesson import build_lesson
+from atlas.openapi_export import build_openapi_spec
 from atlas.models import (
     AnalysisSummary,
     ArchitectureEdge,
@@ -515,3 +516,16 @@ class AnalysisService:
                 entry.handler.return_annotation if entry is not None else None
             )
         return run_diagnostics(cached.summary.routes, graphs, return_anns)
+
+    def get_openapi_spec(self, analysis_id: str) -> dict[str, object]:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+        details = [
+            self.get_route_detail(analysis_id, r.id) for r in cached.summary.routes
+        ]
+        schemas = self.get_schemas(analysis_id).schemas
+        return build_openapi_spec(cached.summary, details, schemas)

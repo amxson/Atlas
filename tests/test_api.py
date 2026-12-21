@@ -491,6 +491,27 @@ def test_repo_diagnostics_endpoint():
     assert missing.status_code == 404
 
 
+def test_repo_openapi_endpoint():
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+    local = client.get("/api/local").json()
+    aid = local["analysis_id"]
+
+    res = client.get(f"/api/analyses/{aid}/openapi.json")
+    assert res.status_code == 200
+    spec = res.json()
+    assert spec["openapi"] == "3.1.0"
+    assert "/api/v1/books/{book_id}" in spec["paths"]
+    assert "content-disposition" not in res.headers
+
+    dl = client.get(f"/api/analyses/{aid}/openapi.json?download=1")
+    assert dl.status_code == 200
+    assert "attachment;" in dl.headers.get("content-disposition", "")
+
+    missing = client.get("/api/analyses/nope/openapi.json")
+    assert missing.status_code == 404
+
+
 def test_route_report_html_endpoint():
     app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
     client = TestClient(app)

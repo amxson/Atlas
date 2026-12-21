@@ -160,6 +160,22 @@ def create_app(
     async def repo_diagnostics(analysis_id: str) -> RepoDiagnosticsResponse:
         return svc.get_diagnostics(analysis_id)
 
+    @app.get("/api/analyses/{analysis_id}/openapi.json")
+    async def repo_openapi(analysis_id: str, download: int = 0) -> JSONResponse:
+        spec = svc.get_openapi_spec(analysis_id)
+        headers: dict[str, str] = {}
+        if download:
+            cached = svc._cache.get(analysis_id)
+            slug = (
+                re.sub(r"[^A-Za-z0-9_-]+", "_", cached.summary.repo.repo).strip("_")
+                if cached is not None
+                else "atlas"
+            )
+            headers["Content-Disposition"] = (
+                f'attachment; filename="{slug or "atlas"}_openapi.json"'
+            )
+        return JSONResponse(content=spec, headers=headers)
+
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
