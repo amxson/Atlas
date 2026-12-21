@@ -303,6 +303,12 @@ button:disabled {
   color: #1d4ed8;
 }
 
+.fw-pill.fw-django {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
 .repo-meta a {
   font-family: var(--mono);
   font-weight: 700;
@@ -804,6 +810,7 @@ button:disabled {
 .method-PUT, .method-PATCH { background: #fef9ec; border-color: #fcd34d; color: #92400e; }
 .method-DELETE { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
 .method-WS { background: #f5f3ff; border-color: #c4b5fd; color: #5b21b6; }
+.method-ANY { background: #f3f4f6; border-color: #d1d5db; color: #374151; }
 
 .graph-header {
   flex-wrap: wrap;

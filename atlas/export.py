@@ -161,8 +161,9 @@ def route_detail_to_html(
         else "Local analysis"
     )
 
+    fw_cls = f"chip fw-{route.framework}"
     meta_chips: list[str] = [
-        f'<span class="chip">{esc(route.framework.upper())}</span>',
+        f'<span class="{esc(fw_cls)}">{esc(route.framework.upper())}</span>',
         f'<span class="chip">{esc(route.file)}:{route.decorator_line}</span>',
     ]
     if route.tags:
@@ -247,6 +248,9 @@ def route_detail_to_html(
   .chips {{ display: flex; flex-wrap: wrap; gap: 6px; }}
   .chip, .tag {{ font-family: ui-monospace, Consolas, monospace; font-size: 0.72rem; padding: 2px 7px; border-radius: 4px; border: 1px solid var(--border); background: var(--card); }}
   .chip.warn {{ background: #fef2f2; border-color: #fecaca; color: #991b1b; }}
+  .chip.fw-fastapi {{ background: #eefaf7; border-color: #99f6e4; color: #0f766e; }}
+  .chip.fw-flask {{ background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }}
+  .chip.fw-django {{ background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }}
   .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 12px 14px; margin-bottom: 10px; }}
   .muted, .snippet-loc {{ color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 0.74rem; margin-top: 6px; }}
   pre.code, pre.mermaid {{ background: #1e1c1a; color: #f6f3ed; padding: 10px 12px; border-radius: 6px; overflow: auto; font-family: ui-monospace, Consolas, monospace; font-size: 0.76rem; margin: 6px 0 0; }}

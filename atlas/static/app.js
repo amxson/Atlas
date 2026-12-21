@@ -1232,7 +1232,14 @@ async function applyAnalysisSummary(
       const pill = document.createElement("span");
       const key = String(fw || "").toLowerCase();
       pill.className = `fw-pill fw-${key}`;
-      pill.textContent = key === "fastapi" ? "FastAPI" : key === "flask" ? "Flask" : fw;
+      pill.textContent =
+        key === "fastapi"
+          ? "FastAPI"
+          : key === "flask"
+            ? "Flask"
+            : key === "django"
+              ? "Django"
+              : fw;
       els.repoFrameworks.appendChild(pill);
     }
     els.repoFrameworks.hidden = fws.length === 0;
@@ -1862,7 +1869,14 @@ function renderOverview(data) {
       const key = String(fw || "").toLowerCase();
       const fwPill = document.createElement("span");
       fwPill.className = `fw-pill fw-${key}`;
-      fwPill.textContent = key === "fastapi" ? "FastAPI" : key === "flask" ? "Flask" : fw;
+      fwPill.textContent =
+        key === "fastapi"
+          ? "FastAPI"
+          : key === "flask"
+            ? "Flask"
+            : key === "django"
+              ? "Django"
+              : fw;
       els.overviewMethods.appendChild(fwPill);
     }
   }

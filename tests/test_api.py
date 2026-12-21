@@ -455,6 +455,25 @@ def test_route_detail_to_html_escapes_and_includes_sections():
     assert "https://" not in doc and "http://" not in doc
 
 
+def test_django_fixture_html_report_and_framework_badge():
+    from pathlib import Path
+    from atlas.export import route_detail_to_html
+
+    django_dir = Path(__file__).parent / "fixtures" / "django_tasks_api"
+    svc = AnalysisService()
+    summary = svc.analyze_local_directory(django_dir)
+    assert summary.frameworks == ["django"]
+    detail_route = next(
+        r for r in summary.routes if r.handler_name == "TaskDetailView.get"
+    )
+    detail = svc.get_route_detail(summary.analysis_id, detail_route.id)
+    doc = route_detail_to_html(detail, summary.repo)
+    assert "fw-django" in doc
+    assert "DJANGO" in doc
+    assert "TaskSerializer" in doc
+    assert "DRF" in doc
+
+
 def test_route_report_html_endpoint():
     app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
     client = TestClient(app)
