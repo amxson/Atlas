@@ -1595,6 +1595,26 @@ def ping(request):
     assert any(p.name == "item_id" and p.source == "path" and p.annotation == "uuid" for p in params)
 
 
+def test_django_cbv_and_drf_router_viewset_and_action():
+    django_dir = Path(__file__).parent / "fixtures" / "django_tasks_api"
+    files = {
+        p.relative_to(django_dir).as_posix(): p.read_text(encoding="utf-8")
+        for p in django_dir.rglob("*.py")
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("django-cbv-id")
+    by_pair = {(r.method, r.path): r for r in summary.routes}
+
+    assert ("GET", "/api/v1/tasks/<int:pk>/") in by_pair
+    assert ("DELETE", "/api/v1/tasks/<int:pk>/") in by_pair
+    assert by_pair[("GET", "/api/v1/tasks/<int:pk>/")].handler_name == "TaskDetailView.get"
+
+    assert ("GET", "/api/v1/boards/") in by_pair
+    assert ("GET", "/api/v1/boards/<pk>/") in by_pair
+    assert ("POST", "/api/v1/boards/<pk>/archive/") in by_pair
+    assert by_pair[("POST", "/api/v1/boards/<pk>/archive/")].handler_name == "BoardViewSet.archive"
+
+
 
 
 

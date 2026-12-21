@@ -288,6 +288,88 @@ def _extract_django_fbv_methods(fn: FunctionRecord, mod: ModuleIndex) -> list[st
     return list(dict.fromkeys(methods))
 
 
+_DJANGO_HTTP_VERBS = ("get", "post", "put", "patch", "delete", "head", "options")
+
+_DRF_VIEWSET_ACTIONS = (
+    ("list", "GET", False),
+    ("create", "POST", False),
+    ("retrieve", "GET", True),
+    ("update", "PUT", True),
+    ("partial_update", "PATCH", True),
+    ("destroy", "DELETE", True),
+)
+
+
+def _extract_drf_router_registrations(
+    mod: ModuleIndex,
+) -> dict[str, list[tuple[str, ast.expr, int]]]:
+    router_vars: set[str] = set()
+    regs: dict[str, list[tuple[str, ast.expr, int]]] = {}
+    for stmt in mod.tree.body:
+        if (
+            isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
+            and isinstance(stmt.value, ast.Call)
+        ):
+            dotted = _dotted_name(stmt.value.func)
+            if dotted and dotted.rsplit(".", 1)[-1] in (
+                "DefaultRouter",
+                "SimpleRouter",
+            ):
+                router_vars.add(stmt.targets[0].id)
+    if not router_vars:
+        return regs
+    for stmt in mod.tree.body:
+        if (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Call)
+            and isinstance(stmt.value.func, ast.Attribute)
+            and stmt.value.func.attr == "register"
+            and isinstance(stmt.value.func.value, ast.Name)
+            and stmt.value.func.value.id in router_vars
+            and len(stmt.value.args) >= 2
+        ):
+            prefix = _eval_str_expr(stmt.value.args[0], mod.string_consts)
+            if prefix is None:
+                continue
+            regs.setdefault(stmt.value.func.value.id, []).append(
+                (prefix, stmt.value.args[1], stmt.lineno)
+            )
+    return regs
+
+
+def _extract_drf_action_decorator(
+    fn: FunctionRecord, mod: ModuleIndex
+) -> tuple[bool, list[str], str] | None:
+    for dec in fn.node.decorator_list:
+        if not isinstance(dec, ast.Call):
+            continue
+        dotted = _dotted_name(dec.func)
+        if not dotted or dotted.rsplit(".", 1)[-1] != "action":
+            continue
+        detail = False
+        methods: list[str] = []
+        url_path = fn.name
+        for kw in dec.keywords:
+            if kw.arg == "detail" and isinstance(kw.value, ast.Constant):
+                detail = bool(kw.value.value)
+            elif kw.arg == "methods":
+                methods = [
+                    m.upper().strip()
+                    for m in _eval_str_list(kw.value, mod.string_consts)
+                    if m.strip()
+                ]
+            elif kw.arg == "url_path":
+                up = _eval_str_expr(kw.value, mod.string_consts)
+                if up is not None:
+                    url_path = up
+        if not methods:
+            methods = ["GET"]
+        return detail, list(dict.fromkeys(methods)), url_path.strip("/")
+    return None
+
+
 def _extract_django_urlpatterns_items(mod: ModuleIndex) -> list[ast.expr]:
     items: list[ast.expr] = []
     for stmt in mod.tree.body:
@@ -1140,13 +1222,122 @@ class RepositoryAnalyzer:
             return self._resolve_django_module_ref(dotted)
         return None
 
+    def _emit_django_route(
+        self,
+        seen_route_ids: set[str],
+        method: str,
+        prefixes: list[str],
+        local_path: str,
+        sym: FunctionRecord,
+        url_file: str,
+        url_line: int,
+        handler_name: str | None = None,
+    ) -> None:
+        full_path = _join_django_paths(prefixes, local_path)
+        rid = _short_id(f"{method}:{full_path}:{url_file}:{url_line}:{sym.qualname}")
+        if rid in seen_route_ids:
+            return
+        seen_route_ids.add(rid)
+        doc_first = None
+        raw_doc = ast.get_docstring(sym.node)
+        if raw_doc:
+            first_line = raw_doc.strip().splitlines()[0].strip()
+            if first_line:
+                doc_first = first_line
+        summary = RouteSummary(
+            id=rid,
+            method=method,
+            path=full_path,
+            local_path=local_path,
+            handler_name=handler_name or sym.name,
+            file=sym.file,
+            line=sym.line,
+            decorator_line=url_line,
+            tags=[],
+            summary=doc_first,
+            is_async=isinstance(sym.node, ast.AsyncFunctionDef),
+            framework="django",
+            github_url=self.github_line_url(url_file, url_line),
+            prefix_chain=[p for p in prefixes if p],
+        )
+        entry = RouteEntry(summary=summary, handler=sym, dependencies=[])
+        self.routes.append(entry)
+        self.routes_by_id[rid] = entry
+
+    def _emit_drf_router_routes(
+        self,
+        seen_route_ids: set[str],
+        mod: ModuleIndex,
+        router_regs: list[tuple[str, ast.expr, int]],
+        prefixes: list[str],
+    ) -> None:
+        for raw_prefix, vs_expr, reg_line in router_regs:
+            vs_dotted = _dotted_name(vs_expr)
+            if not vs_dotted:
+                continue
+            sym, _reason = self._resolve_dotted_in_module(mod, vs_dotted)
+            if not isinstance(sym, ClassRecord):
+                continue
+            clean_prefix = raw_prefix.strip("/")
+            base_path = f"/{clean_prefix}/" if clean_prefix else "/"
+            detail_path = f"/{clean_prefix}/<pk>/" if clean_prefix else "/<pk>/"
+            for action_name, method, is_detail in _DRF_VIEWSET_ACTIONS:
+                found = self._lookup_class_method(sym, action_name)
+                if found is None:
+                    continue
+                _, method_fn = found
+                local_path = detail_path if is_detail else base_path
+                self._emit_django_route(
+                    seen_route_ids,
+                    method,
+                    prefixes,
+                    local_path,
+                    method_fn,
+                    mod.file,
+                    reg_line,
+                    handler_name=f"{sym.name}.{method_fn.name}",
+                )
+            cls_mod = self.modules_by_name.get(sym.module, mod)
+            for method_name, method_fn in sym.methods.items():
+                action_meta = _extract_drf_action_decorator(method_fn, cls_mod)
+                if action_meta is None:
+                    continue
+                is_detail, methods, url_path = action_meta
+                if is_detail:
+                    local_path = (
+                        f"/{clean_prefix}/<pk>/{url_path}/"
+                        if clean_prefix
+                        else f"/<pk>/{url_path}/"
+                    )
+                else:
+                    local_path = (
+                        f"/{clean_prefix}/{url_path}/"
+                        if clean_prefix
+                        else f"/{url_path}/"
+                    )
+                for method in methods:
+                    self._emit_django_route(
+                        seen_route_ids,
+                        method,
+                        prefixes,
+                        local_path,
+                        method_fn,
+                        mod.file,
+                        reg_line,
+                        handler_name=f"{sym.name}.{method_name}",
+                    )
+
     def _discover_django_routes(self, seen_route_ids: set[str]) -> None:
         url_helpers = {"path", "re_path", "url"}
         url_mods: dict[str, tuple[ModuleIndex, list[ast.expr]]] = {}
+        drf_routers_by_mod: dict[str, dict[str, list[tuple[str, ast.expr, int]]]] = {}
         for mod in self.modules_by_file.values():
             entries = _extract_django_urlpatterns_items(mod)
             if entries:
                 url_mods[mod.module] = (mod, entries)
+            regs = _extract_drf_router_registrations(mod)
+            if regs:
+                drf_routers_by_mod[mod.module] = regs
         if not url_mods:
             return
 
@@ -1198,6 +1389,7 @@ class RepositoryAnalyzer:
         for mod_name in sorted(url_mods):
             mod, entries = url_mods[mod_name]
             states = mount_prefixes.get(mod_name) or [[]]
+            mod_routers = drf_routers_by_mod.get(mod_name, {})
             for item in entries:
                 if not isinstance(item, ast.Call):
                     continue
@@ -1205,10 +1397,6 @@ class RepositoryAnalyzer:
                 if helper is None or len(item.args) < 2:
                     continue
                 view_expr = item.args[1]
-                if isinstance(view_expr, ast.Call) and self._callee_matches_django(
-                    view_expr.func, mod, {"include"}
-                ):
-                    continue
                 raw_pat = _eval_str_expr(item.args[0], mod.string_consts)
                 if raw_pat is None:
                     self.warnings.append(
@@ -1217,47 +1405,131 @@ class RepositoryAnalyzer:
                     continue
                 is_regex = helper in ("re_path", "url")
                 local_path = _django_route_to_display_path(raw_pat, is_regex=is_regex)
+
+                # DRF router inclusion: path("prefix/", include(router.urls))
+                if isinstance(view_expr, ast.Call) and self._callee_matches_django(
+                    view_expr.func, mod, {"include"}
+                ):
+                    if view_expr.args:
+                        inc_arg = view_expr.args[0]
+                        if (
+                            isinstance(inc_arg, ast.Attribute)
+                            and inc_arg.attr == "urls"
+                            and isinstance(inc_arg.value, ast.Name)
+                            and inc_arg.value.id in mod_routers
+                        ):
+                            edge_prefix = "" if local_path == "/" else local_path
+                            for prefixes in states:
+                                next_prefixes = (
+                                    [*prefixes, edge_prefix]
+                                    if edge_prefix
+                                    else list(prefixes)
+                                )
+                                self._emit_drf_router_routes(
+                                    seen_route_ids,
+                                    mod,
+                                    mod_routers[inc_arg.value.id],
+                                    next_prefixes,
+                                )
+                    continue
+
+                # Django CBV / DRF APIView: path("...", views.TaskDetailView.as_view())
+                if (
+                    isinstance(view_expr, ast.Call)
+                    and isinstance(view_expr.func, ast.Attribute)
+                    and view_expr.func.attr == "as_view"
+                ):
+                    cls_dotted = _dotted_name(view_expr.func.value)
+                    if not cls_dotted:
+                        continue
+                    cls_sym, _reason = self._resolve_dotted_in_module(mod, cls_dotted)
+                    if not isinstance(cls_sym, ClassRecord):
+                        continue
+                    emitted_mapping = False
+                    if view_expr.args and isinstance(view_expr.args[0], ast.Dict):
+                        for k_node, v_node in zip(
+                            view_expr.args[0].keys, view_expr.args[0].values
+                        ):
+                            if k_node is None:
+                                continue
+                            m_str = _eval_str_expr(k_node, mod.string_consts)
+                            a_str = _eval_str_expr(v_node, mod.string_consts)
+                            if not m_str or not a_str:
+                                continue
+                            found = self._lookup_class_method(cls_sym, a_str)
+                            if found is None:
+                                continue
+                            emitted_mapping = True
+                            for prefixes in states:
+                                self._emit_django_route(
+                                    seen_route_ids,
+                                    m_str.upper(),
+                                    prefixes,
+                                    local_path,
+                                    found[1],
+                                    mod.file,
+                                    item.lineno,
+                                    handler_name=f"{cls_sym.name}.{found[1].name}",
+                                )
+                    if not emitted_mapping:
+                        for verb in _DJANGO_HTTP_VERBS:
+                            found = self._lookup_class_method(cls_sym, verb)
+                            if found is None:
+                                continue
+                            for prefixes in states:
+                                self._emit_django_route(
+                                    seen_route_ids,
+                                    verb.upper(),
+                                    prefixes,
+                                    local_path,
+                                    found[1],
+                                    mod.file,
+                                    item.lineno,
+                                    handler_name=f"{cls_sym.name}.{found[1].name}",
+                                )
+                    continue
+
+                # Function-based view
                 dotted = _dotted_name(view_expr)
                 if not dotted:
                     continue
                 sym, _reason = self._resolve_dotted_in_module(mod, dotted)
                 if not isinstance(sym, FunctionRecord):
                     continue
-                doc_first = None
-                raw_doc = ast.get_docstring(sym.node)
-                if raw_doc:
-                    first_line = raw_doc.strip().splitlines()[0].strip()
-                    if first_line:
-                        doc_first = first_line
                 methods = _extract_django_fbv_methods(
                     sym, self.modules_by_name.get(sym.module, mod)
                 )
                 for prefixes in states:
-                    full_path = _join_django_paths(prefixes, local_path)
                     for method in methods:
-                        rid = _short_id(f"{method}:{full_path}:{mod.file}:{item.lineno}")
-                        if rid in seen_route_ids:
-                            continue
-                        seen_route_ids.add(rid)
-                        summary = RouteSummary(
-                            id=rid,
-                            method=method,
-                            path=full_path,
-                            local_path=local_path,
-                            handler_name=sym.name,
-                            file=sym.file,
-                            line=sym.line,
-                            decorator_line=item.lineno,
-                            tags=[],
-                            summary=doc_first,
-                            is_async=isinstance(sym.node, ast.AsyncFunctionDef),
-                            framework="django",
-                            github_url=self.github_line_url(mod.file, item.lineno),
-                            prefix_chain=[p for p in prefixes if p],
+                        self._emit_django_route(
+                            seen_route_ids,
+                            method,
+                            prefixes,
+                            local_path,
+                            sym,
+                            mod.file,
+                            item.lineno,
                         )
-                        entry = RouteEntry(summary=summary, handler=sym, dependencies=[])
-                        self.routes.append(entry)
-                        self.routes_by_id[rid] = entry
+
+            # Support `urlpatterns += router.urls`
+            for stmt in mod.tree.body:
+                if (
+                    isinstance(stmt, ast.AugAssign)
+                    and isinstance(stmt.target, ast.Name)
+                    and stmt.target.id == "urlpatterns"
+                    and isinstance(stmt.op, ast.Add)
+                    and isinstance(stmt.value, ast.Attribute)
+                    and stmt.value.attr == "urls"
+                    and isinstance(stmt.value.value, ast.Name)
+                    and stmt.value.value.id in mod_routers
+                ):
+                    for prefixes in states:
+                        self._emit_drf_router_routes(
+                            seen_route_ids,
+                            mod,
+                            mod_routers[stmt.value.value.id],
+                            prefixes,
+                        )
 
     def _check_app_or_router_assign(
         self, mod: ModuleIndex, var_name: str, value: ast.expr, line: int
