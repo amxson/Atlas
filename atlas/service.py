@@ -89,7 +89,7 @@ class AnalysisService:
         )
         if not summary.routes:
             raise NoRoutesFoundError(
-                f"No FastAPI routes were detected across {summary.stats.files_parsed} Python file(s)."
+                f"No FastAPI, Flask, or Django routes were detected across {summary.stats.files_parsed} Python file(s)."
             )
 
         self._store(CachedAnalysis(summary=summary, analyzer=analyzer))
@@ -133,7 +133,9 @@ class AnalysisService:
             analysis_id=analysis_id, truncated_files=truncated
         )
         if not summary.routes:
-            raise NoRoutesFoundError("No FastAPI routes were detected in directory.")
+            raise NoRoutesFoundError(
+                "No FastAPI, Flask, or Django routes were detected in directory."
+            )
         self._store(CachedAnalysis(summary=summary, analyzer=analyzer))
         return summary
 

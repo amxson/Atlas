@@ -203,5 +203,5 @@ def test_service_end_to_end_fixture_and_no_routes():
         service = AnalysisService(
             fetcher=lambda target: fetch_public_repo(target, client=client)
         )
-        with pytest.raises(NoRoutesFoundError):
+        with pytest.raises(NoRoutesFoundError, match="FastAPI, Flask, or Django"):
             service.analyze_github_url("https://github.com/example/plain-python")
