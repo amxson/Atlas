@@ -235,10 +235,34 @@ def _short_id(raw: str) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
 
+_DRF_GENERIC_VIEW_ACTIONS: dict[str, list[tuple[str, str]]] = {
+    "ListAPIView": [("GET", "list")],
+    "CreateAPIView": [("POST", "create")],
+    "RetrieveAPIView": [("GET", "retrieve")],
+    "UpdateAPIView": [("PUT", "update"), ("PATCH", "partial_update")],
+    "DestroyAPIView": [("DELETE", "destroy")],
+    "ListCreateAPIView": [("GET", "list"), ("POST", "create")],
+    "RetrieveUpdateAPIView": [
+        ("GET", "retrieve"),
+        ("PUT", "update"),
+        ("PATCH", "partial_update"),
+    ],
+    "RetrieveDestroyAPIView": [("GET", "retrieve"), ("DELETE", "destroy")],
+    "RetrieveUpdateDestroyAPIView": [
+        ("GET", "retrieve"),
+        ("PUT", "update"),
+        ("PATCH", "partial_update"),
+        ("DELETE", "destroy"),
+    ],
+}
+
+
 def _django_route_to_display_path(raw_pattern: str, is_regex: bool = False) -> str:
     cleaned = raw_pattern or ""
     if is_regex:
         cleaned = cleaned.lstrip("^").rstrip("$")
+        if cleaned.endswith("/?"):
+            cleaned = cleaned[:-2]
     cleaned = cleaned.strip("/")
     return f"/{cleaned}/" if cleaned else "/"
 
@@ -1426,6 +1450,34 @@ class RepositoryAnalyzer:
         self.routes.append(entry)
         self.routes_by_id[rid] = entry
 
+    def _drf_generic_actions_for_class(
+        self, cls: ClassRecord, seen: set[str] | None = None
+    ) -> list[tuple[str, str]]:
+        if seen is None:
+            seen = set()
+        if cls.qualname in seen:
+            return []
+        seen.add(cls.qualname)
+        actions: list[tuple[str, str]] = []
+        for base_name in cls.base_names:
+            tail = base_name.rsplit(".", 1)[-1]
+            if tail in _DRF_GENERIC_VIEW_ACTIONS:
+                actions.extend(_DRF_GENERIC_VIEW_ACTIONS[tail])
+        if not actions:
+            cls_mod = self.modules_by_name.get(cls.module)
+            if cls_mod is not None:
+                for base_name in cls.base_names:
+                    base_cls = self._resolve_class_by_ref(cls_mod, base_name)
+                    if base_cls is not None:
+                        actions.extend(self._drf_generic_actions_for_class(base_cls, seen))
+        deduped: list[tuple[str, str]] = []
+        seen_pairs: set[tuple[str, str]] = set()
+        for pair in actions:
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                deduped.append(pair)
+        return deduped
+
     def _emit_drf_router_routes(
         self,
         seen_route_ids: set[str],
@@ -1634,10 +1686,12 @@ class RepositoryAnalyzer:
                                     handler_name=f"{cls_sym.name}.{found[1].name}",
                                 )
                     if not emitted_mapping:
+                        emitted_verb = False
                         for verb in _DJANGO_HTTP_VERBS:
                             found = self._lookup_class_method(cls_sym, verb)
                             if found is None:
                                 continue
+                            emitted_verb = True
                             for prefixes in states:
                                 self._emit_django_route(
                                     seen_route_ids,
@@ -1649,6 +1703,24 @@ class RepositoryAnalyzer:
                                     item.lineno,
                                     handler_name=f"{cls_sym.name}.{found[1].name}",
                                 )
+                        if not emitted_verb:
+                            for verb, action_name in self._drf_generic_actions_for_class(
+                                cls_sym
+                            ):
+                                found = self._lookup_class_method(cls_sym, action_name)
+                                if found is None:
+                                    continue
+                                for prefixes in states:
+                                    self._emit_django_route(
+                                        seen_route_ids,
+                                        verb,
+                                        prefixes,
+                                        local_path,
+                                        found[1],
+                                        mod.file,
+                                        item.lineno,
+                                        handler_name=f"{cls_sym.name}.{found[1].name}",
+                                    )
                     continue
 
                 # Function-based view

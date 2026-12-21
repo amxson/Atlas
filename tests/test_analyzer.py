@@ -1686,6 +1686,51 @@ def test_django_permissions_errors_and_middleware_hooks():
     assert any(e.status_code == "404" and e.detail == "Report not found" for e in report_errors)
 
 
+def test_django_drf_generic_views_and_optional_regex_slash():
+    files = {
+        "urls.py": """
+from django.conf.urls import url
+from views import ArticleListCreateView, ArticleRetrieveUpdateView
+
+urlpatterns = [
+    url(r'^articles/?$', ArticleListCreateView.as_view()),
+    url(r'^articles/(?P<slug>[-\\w]+)/?$', ArticleRetrieveUpdateView.as_view()),
+]
+""",
+        "views.py": """
+from rest_framework import generics
+from rest_framework.generics import RetrieveUpdateAPIView
+
+class ArticleListCreateView(generics.ListCreateAPIView):
+    def list(self, request):
+        return None
+
+    def create(self, request):
+        return None
+
+class ArticleRetrieveUpdateView(RetrieveUpdateAPIView):
+    def retrieve(self, request, slug):
+        return None
+
+    def update(self, request, slug):
+        return None
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("django-generics-id")
+    by_pair = {(r.method, r.path): r.handler_name for r in summary.routes}
+    assert by_pair[("GET", "/articles/")] == "ArticleListCreateView.list"
+    assert by_pair[("POST", "/articles/")] == "ArticleListCreateView.create"
+    assert (
+        by_pair[("GET", "/articles/(?P<slug>[-\\w]+)/")]
+        == "ArticleRetrieveUpdateView.retrieve"
+    )
+    assert (
+        by_pair[("PUT", "/articles/(?P<slug>[-\\w]+)/")]
+        == "ArticleRetrieveUpdateView.update"
+    )
+
+
 
 
 
