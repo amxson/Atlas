@@ -8,6 +8,7 @@ import {
 import {
   computePngExportSize,
   graphToMermaid,
+  routeDetailToCurl,
   routeDetailToJson,
   routeDetailToMarkdown,
   serializeStandaloneSvg,
@@ -98,6 +99,7 @@ const els = {
   exportJsonBtn: document.getElementById("export-json-btn"),
   exportMdBtn: document.getElementById("export-md-btn"),
   exportHtmlBtn: document.getElementById("export-html-btn"),
+  exportCurlBtn: document.getElementById("export-curl-btn"),
   compareBtn: document.getElementById("compare-btn"),
   compareModal: document.getElementById("compare-modal"),
   compareClose: document.getElementById("compare-close"),
@@ -1797,6 +1799,13 @@ if (els.exportMdBtn) {
     if (!state.routeDetail) return;
     const md = routeDetailToMarkdown(state.routeDetail);
     copyTextWithFeedback(els.exportMdBtn, md, "MD");
+  });
+}
+if (els.exportCurlBtn) {
+  els.exportCurlBtn.addEventListener("click", () => {
+    if (!state.routeDetail) return;
+    const cmd = routeDetailToCurl(state.routeDetail);
+    copyTextWithFeedback(els.exportCurlBtn, cmd, "cURL");
   });
 }
 if (els.exportHtmlBtn) {
