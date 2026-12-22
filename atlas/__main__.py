@@ -14,6 +14,7 @@ from atlas import __version__
 from atlas.app import create_app
 from atlas.diff import diff_analyses, format_diff_text
 from atlas.export import (
+    graph_to_dot,
     graph_to_mermaid,
     repo_to_html_bundle,
     route_detail_to_html,
@@ -66,6 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="QUERY",
         help="Print a Mermaid flowchart for the first route in --dir matching QUERY and exit.",
+    )
+    parser.add_argument(
+        "--export-dot",
+        type=str,
+        default=None,
+        metavar="QUERY",
+        help="Print a Graphviz DOT digraph for the first route in --dir matching QUERY and exit.",
     )
     parser.add_argument(
         "--export-json",
@@ -199,6 +207,7 @@ def main(argv: list[str] | None = None) -> None:
         or args.export_openapi
         or args.export_site
         or args.diff is not None
+        or args.export_dot is not None
         or args.export_mermaid is not None
         or args.export_json is not None
         or args.export_markdown is not None
@@ -364,6 +373,12 @@ def main(argv: list[str] | None = None) -> None:
             match = _find_matching_route(summary.routes, args.export_json)
             detail = svc.get_route_detail(summary.analysis_id, match.id)
             _emit_output(detail.model_dump_json(indent=2), args.out)
+            return
+
+        if args.export_dot is not None:
+            match = _find_matching_route(summary.routes, args.export_dot)
+            detail = svc.get_route_detail(summary.analysis_id, match.id)
+            _emit_output(graph_to_dot(detail.route, detail.graph), args.out)
             return
 
         match = _find_matching_route(summary.routes, args.export_mermaid or "")

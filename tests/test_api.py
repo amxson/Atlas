@@ -490,6 +490,36 @@ def test_starlette_fixture_html_report_and_framework_badge():
     assert "STARLETTE" in doc
 
 
+def test_graph_to_dot_and_cli_export_dot(tmp_path):
+    from atlas.__main__ import main
+    from atlas.export import graph_to_dot
+
+    svc = AnalysisService()
+    summary = svc.analyze_local_directory(FIXTURE_DIR)
+    get_book = next(r for r in summary.routes if r.path == "/api/v1/books/{book_id}")
+    detail = svc.get_route_detail(summary.analysis_id, get_book.id)
+
+    dot = graph_to_dot(detail.route, detail.graph)
+    assert "digraph AtlasRoute" in dot
+    assert "GET /api/v1/books/{book_id}" in dot
+    assert "->" in dot
+    assert "dashed" in dot
+
+    out_dot = tmp_path / "route.dot"
+    main(
+        [
+            "--dir",
+            str(FIXTURE_DIR),
+            "--export-dot",
+            "/api/v1/books/{book_id}",
+            "--out",
+            str(out_dot),
+        ]
+    )
+    assert out_dot.exists()
+    assert "digraph AtlasRoute" in out_dot.read_text(encoding="utf-8")
+
+
 def test_repo_diagnostics_endpoint():
     app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
     client = TestClient(app)

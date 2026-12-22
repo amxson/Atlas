@@ -76,6 +76,66 @@ def graph_to_mermaid(route: RouteSummary | None, graph: RouteGraph) -> str:
     return "\n".join(lines)
 
 
+def _escape_dot_text(text: str) -> str:
+    return (
+        (text or "")
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r\n", " ")
+        .replace("\n", " ")
+    )
+
+
+def graph_to_dot(route: RouteSummary | None, graph: RouteGraph) -> str:
+    """Render a RouteGraph as a Graphviz DOT digraph."""
+    title = _escape_dot_text(f"{route.method} {route.path}" if route else "Atlas Route Graph")
+    lines = [
+        f'// {title}',
+        'digraph AtlasRoute {',
+        '  rankdir=LR;',
+        '  node [shape=box, style="rounded,filled", fontname="Consolas,monospace", fontsize=10];',
+        '  edge [fontname="Consolas,monospace", fontsize=9];',
+    ]
+
+    id_map: dict[str, str] = {}
+    used_ids: set[str] = set()
+    for idx, node in enumerate(graph.nodes):
+        did = _sanitize_mermaid_id(node.id, idx)
+        while did in used_ids:
+            did = f"{did}_{idx}"
+        id_map[node.id] = did
+        used_ids.add(did)
+
+        label = _escape_dot_text(node.label or node.id)
+        if node.file:
+            label = f"{label}\\n{_escape_dot_text(node.file)}:{node.line or 1}"
+        if node.kind == "route":
+            style = 'fillcolor="#fff3ed", color="#c2410c", fontcolor="#181615"'
+        elif node.kind == "dependency":
+            style = 'fillcolor="#eefaf7", color="#0f766e", fontcolor="#181615"'
+        elif node.resolved:
+            style = 'fillcolor="#fffdf9", color="#334155", fontcolor="#181615"'
+        else:
+            style = 'style="rounded,filled,dashed", fillcolor="#fef9ec", color="#b45309", fontcolor="#92400e"'
+        lines.append(f'  {did} [label="{label}", {style}];')
+
+    for edge in graph.edges:
+        src = id_map.get(edge.source)
+        dst = id_map.get(edge.target)
+        if not src or not dst:
+            continue
+        elabel = _escape_dot_text(edge.label or f"L{edge.line or ''}")
+        if edge.resolved:
+            lines.append(f'  {src} -> {dst} [label="{elabel}", color="#625b52"];')
+        else:
+            lines.append(
+                f'  {src} -> {dst} [label="{elabel}", style=dashed, color="#b45309"];'
+            )
+
+    lines.append("}")
+    return "\n".join(lines)
+
+
 def route_detail_to_markdown(detail: RouteDetail) -> str:
     """Render a RouteDetail payload as a shareable Markdown report."""
     route = detail.route
