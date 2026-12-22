@@ -754,7 +754,8 @@ button:disabled {
   font-size: 0.79rem;
   font-weight: 600;
   color: var(--text);
-  overflow-wrap: anywhere;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .route-item-btn.is-deprecated .route-path-text {
@@ -938,9 +939,8 @@ button:disabled {
 }
 
 .param-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  display: inline-block;
+  vertical-align: middle;
   padding: 1px 6px;
   border-radius: 4px;
   border: 1px solid var(--border-strong);
@@ -948,7 +948,7 @@ button:disabled {
   color: var(--text);
   font-family: var(--mono);
   font-size: 0.68rem;
-  max-width: 240px;
+  max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
