@@ -60,7 +60,7 @@ class RouteSummary(BaseModel):
     status_code: str | None = None
     deprecated: bool = False
     is_async: bool = False
-    framework: Literal["fastapi", "flask", "django"] = "fastapi"
+    framework: Literal["fastapi", "flask", "django", "starlette"] = "fastapi"
     github_url: str | None = None
     prefix_chain: list[str] = Field(default_factory=list)
 
