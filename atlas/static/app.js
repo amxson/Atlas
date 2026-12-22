@@ -2680,6 +2680,30 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
+  if (e.key === "+" || e.key === "=") {
+    if (state.routeDetail?.graph) {
+      e.preventDefault();
+      renderer.zoomBy(1.18);
+    }
+    return;
+  }
+
+  if (e.key === "-") {
+    if (state.routeDetail?.graph) {
+      e.preventDefault();
+      renderer.zoomBy(0.84);
+    }
+    return;
+  }
+
+  if (e.key === "0") {
+    if (state.routeDetail?.graph) {
+      e.preventDefault();
+      renderer.resetZoom();
+    }
+    return;
+  }
+
   if ((e.key === "j" || e.key === "k") && state.visibleRoutes.length > 0) {
     const delta = e.key === "j" ? 1 : -1;
     const nextId = nextRouteId(state.visibleRoutes, state.selectedRouteId, delta);

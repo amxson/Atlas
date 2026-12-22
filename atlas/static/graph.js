@@ -73,6 +73,53 @@ export class GraphRenderer {
     this.svg.appendChild(this.viewport);
     this.container.appendChild(this.svg);
 
+    this.minimapWrap = document.createElement("div");
+    this.minimapWrap.className = "graph-minimap";
+    this.minimapWrap.hidden = true;
+    this.minimapWrap.setAttribute("aria-hidden", "true");
+    this.minimapSvg = createSvgEl("svg", {
+      class: "minimap-svg",
+      width: 136,
+      height: 86,
+    });
+    this.minimapNodesLayer = createSvgEl("g", { class: "minimap-nodes" });
+    this.minimapViewport = createSvgEl("rect", { class: "minimap-viewport" });
+    this.minimapSvg.appendChild(this.minimapNodesLayer);
+    this.minimapSvg.appendChild(this.minimapViewport);
+    this.minimapWrap.appendChild(this.minimapSvg);
+    this.container.appendChild(this.minimapWrap);
+
+    this._minimapDragging = false;
+    const panFromMinimap = (ev) => {
+      if (!this.layout || !this._minimapMetrics) return;
+      const box = this.minimapSvg.getBoundingClientRect();
+      const { padX, padY, mScale, availW, availH } = this._minimapMetrics;
+      const gx = (ev.clientX - box.left - padX) / Math.max(0.0001, mScale);
+      const gy = (ev.clientY - box.top - padY) / Math.max(0.0001, mScale);
+      this.tx = availW / 2 - gx * this.scale;
+      this.ty = availH / 2 - gy * this.scale;
+      this._applyTransform();
+    };
+    this.minimapSvg.addEventListener("pointerdown", (ev) => {
+      ev.stopPropagation();
+      this._minimapDragging = true;
+      this.minimapSvg.setPointerCapture?.(ev.pointerId);
+      panFromMinimap(ev);
+    });
+    this.minimapSvg.addEventListener("pointermove", (ev) => {
+      if (!this._minimapDragging) return;
+      ev.stopPropagation();
+      panFromMinimap(ev);
+    });
+    const stopMini = (ev) => {
+      if (this._minimapDragging) {
+        ev?.stopPropagation?.();
+        this._minimapDragging = false;
+      }
+    };
+    this.minimapSvg.addEventListener("pointerup", stopMini);
+    this.minimapSvg.addEventListener("pointercancel", stopMini);
+
     this.svg.addEventListener("pointerdown", (e) => {
       if (e.target.closest("[data-interactive]")) return;
       this._dragging = true;
@@ -214,6 +261,74 @@ export class GraphRenderer {
       "transform",
       `translate(${this.tx.toFixed(1)}, ${this.ty.toFixed(1)}) scale(${this.scale.toFixed(3)})`
     );
+    this._updateMinimap();
+  }
+
+  _renderMinimap() {
+    if (!this.minimapNodesLayer || !this.layout) return;
+    this.minimapNodesLayer.innerHTML = "";
+    const w = 136;
+    const h = 86;
+    const pad = 6;
+    const lw = Math.max(1, this.layout.width);
+    const lh = Math.max(1, this.layout.height);
+    const mScale = Math.min((w - pad * 2) / lw, (h - pad * 2) / lh);
+    const padX = (w - lw * mScale) / 2;
+    const padY = (h - lh * mScale) / 2;
+    this._minimapBase = { w, h, padX, padY, mScale };
+    this.minimapSvg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+
+    for (const node of this.layout.nodes) {
+      const fill =
+        node.kind === "route"
+          ? "#c2410c"
+          : node.kind === "dependency"
+            ? "#0f766e"
+            : !node.resolved
+              ? "#b45309"
+              : "#475569";
+      this.minimapNodesLayer.appendChild(
+        createSvgEl("rect", {
+          x: (padX + node.x * mScale).toFixed(1),
+          y: (padY + node.y * mScale).toFixed(1),
+          width: Math.max(3, node.width * mScale).toFixed(1),
+          height: Math.max(2, node.height * mScale).toFixed(1),
+          rx: 1,
+          fill,
+          opacity: "0.78",
+        })
+      );
+    }
+  }
+
+  _updateMinimap() {
+    if (!this.minimapWrap || !this.layout || !this._minimapBase) return;
+    const rect = this.container.getBoundingClientRect();
+    const availW = Math.max(280, Math.round(rect.width) || 640);
+    const availH = Math.max(240, Math.round(rect.height) || 360);
+    const overflows =
+      this.layout.width * this.scale > availW + 12 ||
+      this.layout.height * this.scale > availH + 12;
+    const show = this.layout.nodes.length >= 2 && overflows;
+    this.minimapWrap.hidden = !show;
+    if (!show) return;
+
+    const { w, h, padX, padY, mScale } = this._minimapBase;
+    this._minimapMetrics = { padX, padY, mScale, availW, availH };
+    const vx = (-this.tx) / Math.max(0.001, this.scale);
+    const vy = (-this.ty) / Math.max(0.001, this.scale);
+    const vw = availW / Math.max(0.001, this.scale);
+    const vh = availH / Math.max(0.001, this.scale);
+
+    const rx = Math.max(0, Math.min(w - 6, padX + vx * mScale));
+    const ry = Math.max(0, Math.min(h - 6, padY + vy * mScale));
+    const rw = Math.max(8, Math.min(w - rx, vw * mScale));
+    const rh = Math.max(8, Math.min(h - ry, vh * mScale));
+
+    this.minimapViewport.setAttribute("x", rx.toFixed(1));
+    this.minimapViewport.setAttribute("y", ry.toFixed(1));
+    this.minimapViewport.setAttribute("width", rw.toFixed(1));
+    this.minimapViewport.setAttribute("height", rh.toFixed(1));
   }
 
   _render() {
@@ -409,6 +524,8 @@ export class GraphRenderer {
     }
 
     this._updateHighlights();
+    this._renderMinimap();
+    this._updateMinimap();
   }
 
   _updateHighlights() {
