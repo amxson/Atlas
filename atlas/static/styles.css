@@ -2639,3 +2639,200 @@ kbd {
     height: 400px;
   }
 }
+
+/* Night Cartography dark theme */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161513;
+  --surface: #1f1d1a;
+  --surface-tint: #292622;
+  --surface-hover: #322e29;
+  --border: #3a352e;
+  --border-strong: #4e473e;
+  --text: #efeae0;
+  --muted: #a89f91;
+  --accent: #ea6b35;
+  --accent-hover: #f58c5d;
+  --accent-soft: #362118;
+  --accent-border: #8c4120;
+  --teal: #2dd4bf;
+  --teal-soft: #142c29;
+  --slate: #94a3b8;
+  --amber: #f5b942;
+  --amber-border: #b8821d;
+  --amber-soft: #2e2412;
+  --red: #f87171;
+  --red-soft: #341919;
+}
+
+[data-theme="dark"] .url-field,
+[data-theme="dark"] .filter-wrap input,
+[data-theme="dark"] .schema-card {
+  background: var(--bg);
+}
+
+[data-theme="dark"] .panel-header,
+[data-theme="dark"] .method-filter-bar,
+[data-theme="dark"] .route-meta-strip,
+[data-theme="dark"] .route-params-strip,
+[data-theme="dark"] .param-chip {
+  background: #23201c;
+}
+
+[data-theme="dark"] .route-errors-strip {
+  background: #241917;
+}
+
+[data-theme="dark"] .fw-pill.fw-fastapi,
+[data-theme="dark"] .meta-chip.is-resolved,
+[data-theme="dark"] .param-chip.param-depends,
+[data-theme="dark"] .schema-kind-pill,
+[data-theme="dark"] .usage-pill:hover:not(:disabled) {
+  border-color: #1f6b60;
+}
+
+[data-theme="dark"] .fw-pill.fw-flask,
+[data-theme="dark"] .param-chip.param-query,
+[data-theme="dark"] .diag-sev-info,
+[data-theme="dark"] .route-diag-badge.is-info,
+[data-theme="dark"] .meta-chip-diag.is-info {
+  background: #172336;
+  border-color: #2b4c7e;
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .fw-pill.fw-django {
+  background: #132b22;
+  border-color: #206349;
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .fw-pill.fw-starlette,
+[data-theme="dark"] .method-WS,
+[data-theme="dark"] .meta-chip.is-async,
+[data-theme="dark"] .param-chip.param-header,
+[data-theme="dark"] .param-chip.param-cookie,
+[data-theme="dark"] .palette-kind-schema {
+  background: #261d36;
+  border-color: #543e7d;
+  color: #c4b5fd;
+}
+
+[data-theme="dark"] .method-GET {
+  background: #142c29;
+  border-color: #1f6b60;
+  color: #5eead4;
+}
+
+[data-theme="dark"] .method-POST {
+  background: #362118;
+  border-color: #8c4120;
+  color: #fdba74;
+}
+
+[data-theme="dark"] .method-PUT,
+[data-theme="dark"] .method-PATCH,
+[data-theme="dark"] .param-chip.param-body,
+[data-theme="dark"] .param-chip.param-form,
+[data-theme="dark"] .diag-sev-warning,
+[data-theme="dark"] .route-diag-badge.is-warning,
+[data-theme="dark"] .meta-chip-diag.is-warning {
+  background: #2e2412;
+  border-color: #7d5b1a;
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .method-DELETE,
+[data-theme="dark"] .meta-chip.is-deprecated,
+[data-theme="dark"] .diag-sev-error,
+[data-theme="dark"] .route-diag-badge.is-error,
+[data-theme="dark"] .meta-chip-diag.is-error,
+[data-theme="dark"] .error-chip {
+  background: #341919;
+  border-color: #7f2d2d;
+  color: #fca5a5;
+}
+
+[data-theme="dark"] .error-chip:hover,
+[data-theme="dark"] .error-chip:focus-visible {
+  background: #472020;
+  border-color: #ef4444;
+}
+
+[data-theme="dark"] .error-chip-detail {
+  color: #fecaca;
+}
+
+[data-theme="dark"] .method-ANY {
+  background: #292622;
+  border-color: #4e473e;
+  color: #d6cfc2;
+}
+
+[data-theme="dark"] .param-chip.param-file {
+  background: #142a1e;
+  border-color: #25613e;
+  color: #86efac;
+}
+
+[data-theme="dark"] .graph-svg-wrap {
+  background-color: #181614;
+  background-image:
+    linear-gradient(to right, rgba(168, 159, 145, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(168, 159, 145, 0.08) 1px, transparent 1px);
+}
+
+[data-theme="dark"] .graph-node .node-box {
+  fill: #24211d;
+  stroke: #6e6559;
+}
+
+[data-theme="dark"] .graph-node.kind-route .node-box {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+
+[data-theme="dark"] .graph-node.kind-dependency .node-box {
+  fill: var(--teal-soft);
+  stroke: var(--teal);
+}
+
+[data-theme="dark"] .graph-node.kind-unresolved .node-box {
+  fill: var(--amber-soft);
+  stroke: var(--amber-border);
+}
+
+[data-theme="dark"] .graph-node.is-selected .node-box {
+  filter: drop-shadow(0 2px 8px rgba(234, 107, 53, 0.35));
+}
+
+[data-theme="dark"] .edge-line {
+  stroke: #8c8274;
+}
+
+[data-theme="dark"] .edge-pill rect {
+  fill: #24211d;
+  stroke: var(--border-strong);
+}
+
+[data-theme="dark"] .graph-minimap {
+  background: rgba(31, 29, 26, 0.92);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="dark"] .minimap-viewport {
+  fill: rgba(234, 107, 53, 0.18);
+}
+
+[data-theme="dark"] .code-block {
+  background: #12110f;
+  border-color: var(--border);
+}
+
+[data-theme="dark"] .modal-backdrop {
+  background: rgba(10, 9, 8, 0.72);
+}
+
+[data-theme="dark"] .modal-card {
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+}
