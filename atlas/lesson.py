@@ -104,7 +104,23 @@ def build_lesson(route: RouteSummary, graph: RouteGraph) -> list[LessonStep]:
             if edge.kind == "depends":
                 step_kind = "dependency"
                 title = f"Resolve dependency {target.label}"
-                if target.is_generator:
+                fw = (route.framework or "fastapi").lower()
+                if fw == "django":
+                    summary = (
+                        f"Django checks permission/auth dependency `{target.label}` for `{caller_label}` "
+                        f"at {edge.file}:{edge.line}, defined at {target.file}:{target.line}."
+                    )
+                elif fw == "flask":
+                    summary = (
+                        f"Flask resolves dependency `{target.label}` for `{caller_label}` "
+                        f"at {edge.file}:{edge.line}, defined at {target.file}:{target.line}."
+                    )
+                elif fw == "starlette":
+                    summary = (
+                        f"Starlette resolves `{target.label}` for `{caller_label}` "
+                        f"at {edge.file}:{edge.line}, defined at {target.file}:{target.line}."
+                    )
+                elif target.is_generator:
                     summary = (
                         f"FastAPI resolves yield dependency `Depends({target.label})` for `{caller_label}` "
                         f"at {edge.file}:{edge.line}, defined at {target.file}:{target.line} "

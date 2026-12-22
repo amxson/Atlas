@@ -112,3 +112,26 @@ def export_report():
     steps = build_lesson(route, graph)
     assert "Returns FileResponse." in steps[0].summary
 
+
+def test_lesson_uses_framework_aware_dependency_prose():
+    django_dir = Path(__file__).parent / "fixtures" / "django_tasks_api"
+    files = {
+        p.relative_to(django_dir).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted(django_dir.rglob("*.py"))
+    }
+    meta = RepoMetadata(
+        owner="example",
+        repo="django-demo",
+        ref="main",
+        html_url="https://github.com/example/django-demo",
+        source_type="github",
+    )
+    analyzer = RepositoryAnalyzer(files, meta)
+    summary = analyzer.build_summary("dj-lesson-id")
+    route = next(r for r in summary.routes if r.handler_name == "TaskDetailView.get")
+    graph = analyzer.build_route_graph(route.id)
+    steps = build_lesson(route, graph)
+    dep_step = next(s for s in steps if s.kind == "dependency")
+    assert "Django checks permission/auth dependency" in dep_step.summary
+    assert "FastAPI" not in dep_step.summary
+
