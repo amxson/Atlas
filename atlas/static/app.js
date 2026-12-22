@@ -48,6 +48,7 @@ const els = {
   overviewBtn: document.getElementById("overview-btn"),
   overviewModal: document.getElementById("overview-modal"),
   overviewClose: document.getElementById("overview-close"),
+  overviewDocsBtn: document.getElementById("overview-docs-btn"),
   overviewOpenapiBtn: document.getElementById("overview-openapi-btn"),
   overviewMethods: document.getElementById("overview-methods"),
   overviewCoverage: document.getElementById("overview-coverage"),
@@ -2368,6 +2369,18 @@ if (els.overviewBtn) {
 }
 if (els.overviewClose) {
   els.overviewClose.addEventListener("click", () => setOverviewOpen(false));
+}
+if (els.overviewDocsBtn) {
+  els.overviewDocsBtn.addEventListener("click", () => {
+    const aid = state.analysis?.analysis_id;
+    if (!aid) return;
+    const link = document.createElement("a");
+    link.href = `/api/analyses/${encodeURIComponent(aid)}/site.html`;
+    link.download = `${state.analysis?.repo?.repo || "atlas"}_docs.html`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  });
 }
 if (els.overviewOpenapiBtn) {
   els.overviewOpenapiBtn.addEventListener("click", () => {
