@@ -12,6 +12,7 @@ import uvicorn
 
 from atlas import __version__
 from atlas.app import create_app
+from atlas.diff import diff_analyses, format_diff_text
 from atlas.export import (
     graph_to_mermaid,
     route_detail_to_html,
@@ -137,6 +138,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print a static OpenAPI 3.1.0 JSON specification for --dir and exit.",
     )
+    parser.add_argument(
+        "--diff",
+        type=Path,
+        default=None,
+        metavar="AFTER_DIR",
+        help="Compare --dir (before) against AFTER_DIR (after) and print route/schema changes.",
+    )
+    parser.add_argument(
+        "--diff-json",
+        action="store_true",
+        help="Emit --diff output as JSON instead of plain text.",
+    )
     return parser
 
 
@@ -178,6 +191,7 @@ def main(argv: list[str] | None = None) -> None:
         or args.check_coverage is not None
         or args.diagnostics
         or args.export_openapi
+        or args.diff is not None
         or args.export_mermaid is not None
         or args.export_json is not None
         or args.export_markdown is not None
@@ -295,6 +309,23 @@ def main(argv: list[str] | None = None) -> None:
         if args.export_openapi:
             spec = svc.get_openapi_spec(summary.analysis_id)
             _emit_output(json.dumps(spec, indent=2), args.out)
+            return
+
+        if args.diff is not None:
+            after_dir = args.diff.expanduser().resolve()
+            if not after_dir.is_dir():
+                print(f"Error: directory not found: {args.diff}", file=sys.stderr)
+                raise SystemExit(2)
+            after_summary = svc.analyze_local_directory(after_dir)
+            diff = diff_analyses(
+                svc, summary.analysis_id, svc, after_summary.analysis_id
+            )
+            payload = (
+                diff.model_dump_json(indent=2)
+                if args.diff_json
+                else format_diff_text(diff)
+            )
+            _emit_output(payload, args.out)
             return
 
         if args.export_html is not None:

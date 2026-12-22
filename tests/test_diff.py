@@ -92,3 +92,31 @@ def create_item():
     assert "+ POST /items" in text
     assert "- DELETE /old" in text
     assert "~ GET /items" in text
+
+
+def test_cli_diff_text_and_json_output(tmp_path: Path, capsys):
+    import json
+    from atlas.__main__ import main
+
+    b_dir = tmp_path / "v1"
+    a_dir = tmp_path / "v2"
+    b_dir.mkdir()
+    a_dir.mkdir()
+    (b_dir / "app.py").write_text(
+        "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/a')\ndef a(): return 1\n",
+        encoding="utf-8",
+    )
+    (a_dir / "app.py").write_text(
+        "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/a')\ndef a(): return 1\n@app.post('/b')\ndef b(): return 2\n",
+        encoding="utf-8",
+    )
+
+    main(["--dir", str(b_dir), "--diff", str(a_dir)])
+    txt = capsys.readouterr().out
+    assert "Added routes:" in txt
+    assert "+ POST /b" in txt
+
+    out_json = tmp_path / "diff.json"
+    main(["--dir", str(b_dir), "--diff", str(a_dir), "--diff-json", "--out", str(out_json)])
+    parsed = json.loads(out_json.read_text(encoding="utf-8"))
+    assert parsed["added_routes"] == ["POST /b"]
