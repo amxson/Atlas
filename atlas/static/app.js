@@ -57,6 +57,9 @@ const els = {
   overviewSchemas: document.getElementById("overview-schemas"),
   overviewDiagnostics: document.getElementById("overview-diagnostics"),
   overviewDiagSummary: document.getElementById("overview-diag-summary"),
+  overviewFilesFilter: document.getElementById("overview-files-filter"),
+  overviewFilesSummary: document.getElementById("overview-files-summary"),
+  overviewFiles: document.getElementById("overview-files"),
   overviewArchMeta: document.getElementById("overview-arch-meta"),
   overviewArchWrap: document.getElementById("overview-arch-wrap"),
   hooksBox: document.getElementById("hooks-box"),
@@ -173,6 +176,7 @@ const state = {
   overviewCache: new Map(),
   archCache: new Map(),
   diagCache: new Map(),
+  filesCache: new Map(),
   diagFilter: "all",
   overviewTab: "summary",
   graphFocused: false,
@@ -1868,6 +1872,93 @@ function setOverviewTab(tab) {
     loadAndRenderArchitecture();
   } else if (state.overviewTab === "diagnostics") {
     loadAndRenderDiagnostics();
+  } else if (state.overviewTab === "files") {
+    loadAndRenderFiles();
+  }
+}
+
+function renderFilesList(files) {
+  const listEl = els.overviewFiles;
+  const summaryEl = els.overviewFilesSummary;
+  if (!listEl) return;
+  listEl.innerHTML = "";
+  const allFiles = Array.isArray(files) ? files : [];
+  const query = (els.overviewFilesFilter?.value || "").trim().toLowerCase();
+  const filtered = query
+    ? allFiles.filter((f) => String(f.path || "").toLowerCase().includes(query))
+    : allFiles;
+  if (summaryEl) {
+    summaryEl.textContent = query
+      ? `${filtered.length} / ${allFiles.length} file(s)`
+      : `${allFiles.length} file(s)`;
+  }
+  if (filtered.length === 0) {
+    const li = document.createElement("li");
+    li.className = "muted";
+    li.textContent =
+      allFiles.length === 0
+        ? "No parsed Python files available."
+        : `No files matching "${query}".`;
+    listEl.appendChild(li);
+    return;
+  }
+  for (const file of filtered) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "file-row";
+    const pathSpan = document.createElement("span");
+    pathSpan.className = "file-row-path mono-meta";
+    pathSpan.textContent = file.path;
+    const metaSpan = document.createElement("span");
+    metaSpan.className = "file-row-meta";
+    if (file.route_count > 0) {
+      const badge = document.createElement("span");
+      badge.className = "file-route-badge";
+      badge.textContent = `${file.route_count} route${file.route_count === 1 ? "" : "s"}`;
+      metaSpan.appendChild(badge);
+    }
+    const linesSpan = document.createElement("span");
+    linesSpan.className = "muted mono-meta";
+    linesSpan.textContent = `${file.line_count} ln`;
+    metaSpan.appendChild(linesSpan);
+    btn.appendChild(pathSpan);
+    btn.appendChild(metaSpan);
+    btn.addEventListener("click", () => {
+      setOverviewOpen(false);
+      openFileViewer(file.path, 1);
+    });
+    li.appendChild(btn);
+    listEl.appendChild(li);
+  }
+}
+
+async function loadAndRenderFiles() {
+  const aid = state.analysis?.analysis_id;
+  if (!aid) return;
+  if (state.filesCache.has(aid)) {
+    renderFilesList(state.filesCache.get(aid));
+    return;
+  }
+  if (els.overviewFiles) {
+    els.overviewFiles.innerHTML = '<li class="muted">Loading files…</li>';
+  }
+  try {
+    const res = await fetch(`/api/analyses/${encodeURIComponent(aid)}/files`);
+    const data = await res.json();
+    if (!res.ok) {
+      if (els.overviewFiles) {
+        els.overviewFiles.innerHTML = '<li class="muted">Could not load files.</li>';
+      }
+      return;
+    }
+    const files = Array.isArray(data?.files) ? data.files : [];
+    state.filesCache.set(aid, files);
+    renderFilesList(files);
+  } catch (_err) {
+    if (els.overviewFiles) {
+      els.overviewFiles.innerHTML = '<li class="muted">Failed to load files.</li>';
+    }
   }
 }
 
@@ -2424,6 +2515,14 @@ for (const btn of document.querySelectorAll("[data-diag-severity]")) {
 for (const btn of document.querySelectorAll("[data-overview-tab]")) {
   btn.addEventListener("click", () => {
     setOverviewTab(btn.dataset.overviewTab || "summary");
+  });
+}
+if (els.overviewFilesFilter) {
+  els.overviewFilesFilter.addEventListener("input", () => {
+    const aid = state.analysis?.analysis_id;
+    if (aid && state.filesCache.has(aid)) {
+      renderFilesList(state.filesCache.get(aid));
+    }
   });
 }
 if (els.overviewModal) {

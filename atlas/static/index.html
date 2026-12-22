@@ -442,6 +442,9 @@
           <button type="button" role="tab" class="overview-tab-btn" data-overview-tab="diagnostics" aria-selected="false">
             Diagnostics
           </button>
+          <button type="button" role="tab" class="overview-tab-btn" data-overview-tab="files" aria-selected="false">
+            Files
+          </button>
         </div>
         <div id="overview-body" class="overview-body">
           <div id="overview-panel-summary" class="overview-tab-panel" data-overview-panel="summary">
@@ -477,6 +480,20 @@
               <span id="overview-diag-summary" class="muted mono-meta"></span>
             </div>
             <ul id="overview-diagnostics" class="overview-diagnostics"></ul>
+          </div>
+          <div id="overview-panel-files" class="overview-tab-panel" data-overview-panel="files" hidden>
+            <div class="overview-files-bar">
+              <label class="sr-only" for="overview-files-filter">Filter Python files</label>
+              <input
+                id="overview-files-filter"
+                class="overview-files-filter"
+                type="search"
+                placeholder="Filter files…"
+                autocomplete="off"
+              />
+              <span id="overview-files-summary" class="muted mono-meta"></span>
+            </div>
+            <ul id="overview-files" class="overview-files"></ul>
           </div>
         </div>
       </div>
