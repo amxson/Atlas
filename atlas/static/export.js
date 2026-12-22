@@ -251,3 +251,76 @@ export function computePngExportSize(width, height, scale = 2, maxDim = 4096) {
     scale: effectiveScale,
   };
 }
+
+function sampleFieldValue(annotation) {
+  const raw = String(annotation || "").toLowerCase();
+  if (raw.includes("int") || raw.includes("integer")) return 1;
+  if (raw.includes("float") || raw.includes("number") || raw.includes("decimal")) return 1.0;
+  if (raw.includes("bool")) return true;
+  if (raw.startsWith("list[") || raw.startsWith("sequence[")) return [];
+  if (raw.startsWith("dict[")) return {};
+  return "string";
+}
+
+/**
+ * Generate a copy-ready cURL (or websocat for WS) command for a RouteDetail payload.
+ * @param {object} detail
+ * @param {string} [baseUrl="http://localhost:8000"]
+ * @returns {string}
+ */
+export function routeDetailToCurl(detail, baseUrl = "http://localhost:8000") {
+  const route = detail?.route;
+  if (!route) return "";
+  const origin = String(baseUrl || "http://localhost:8000").replace(/\/+$/, "");
+  const method = String(route.method || "GET").toUpperCase();
+  const samplePath = String(route.path || "/")
+    .replace(/\(\?P<([A-Za-z_][A-Za-z0-9_]*)>[^)]*\)/g, "<$1>")
+    .replace(/<(?:([A-Za-z_][A-Za-z0-9_]*):)?([A-Za-z_][A-Za-z0-9_]*)>/g, (_m, conv, name) =>
+      conv === "int" ? "1" : `<${name}>`
+    )
+    .replace(/\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]+))?\}/g, (_m, name, conv) =>
+      conv === "int" ? "1" : `<${name}>`
+    );
+
+  if (method === "WS") {
+    const wsOrigin = origin.replace(/^http/i, "ws");
+    return `websocat "${wsOrigin}${samplePath}"`;
+  }
+
+  const params = Array.isArray(detail?.params) ? detail.params : [];
+  const queryParts = params
+    .filter((p) => p.source === "query")
+    .map((p) => `${encodeURIComponent(p.name)}=${encodeURIComponent(String(sampleFieldValue(p.annotation)))}`);
+  const url = `${origin}${samplePath}${queryParts.length > 0 ? `?${queryParts.join("&")}` : ""}`;
+
+  const effectiveMethod = method === "ANY" ? "GET" : method;
+  const lines = [`curl -X ${effectiveMethod} "${url}"`];
+
+  for (const p of params) {
+    if (p.source === "header") {
+      lines.push(`  -H "${p.name}: <value>"`);
+    } else if (p.source === "cookie") {
+      lines.push(`  -b "${p.name}=<value>"`);
+    }
+  }
+
+  if (["POST", "PUT", "PATCH"].includes(effectiveMethod)) {
+    const schemas = Array.isArray(detail?.schemas) ? detail.schemas : [];
+    const bodyObj = {};
+    if (schemas.length > 0 && Array.isArray(schemas[0].fields)) {
+      for (const f of schemas[0].fields) {
+        bodyObj[f.name] = sampleFieldValue(f.annotation);
+      }
+    } else {
+      for (const p of params) {
+        if (p.source === "body" || p.source === "form") {
+          bodyObj[p.name] = sampleFieldValue(p.annotation);
+        }
+      }
+    }
+    lines.push('  -H "Content-Type: application/json"');
+    lines.push(`  -d '${JSON.stringify(bodyObj, null, 2)}'`);
+  }
+
+  return lines.join(" \\\n");
+}

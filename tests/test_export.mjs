@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   computePngExportSize,
   graphToMermaid,
+  routeDetailToCurl,
   routeDetailToJson,
   routeDetailToMarkdown,
   serializeStandaloneSvg,
@@ -164,4 +165,41 @@ test("computePngExportSize scales 2x and clamps oversized canvases", () => {
   assert.ok(huge.height <= 4096);
   assert.equal(huge.width, 4096);
   assert.equal(huge.height, 2048);
+});
+
+test("routeDetailToCurl generates GET, POST JSON body, and WS commands", () => {
+  const postCmd = routeDetailToCurl({
+    route: { method: "POST", path: "/api/v1/books/{book_id:int}" },
+    params: [
+      { name: "dry_run", annotation: "bool", source: "query" },
+      { name: "x-token", annotation: "str", source: "header" },
+      { name: "session", annotation: "str", source: "cookie" },
+    ],
+    schemas: [
+      {
+        name: "BookIn",
+        fields: [
+          { name: "title", annotation: "str" },
+          { name: "pages", annotation: "int" },
+        ],
+      },
+    ],
+  });
+  assert.ok(postCmd.includes('curl -X POST "http://localhost:8000/api/v1/books/1?dry_run=true"'));
+  assert.ok(postCmd.includes('-H "x-token: <value>"'));
+  assert.ok(postCmd.includes('-b "session=<value>"'));
+  assert.ok(postCmd.includes('"title": "string"'));
+  assert.ok(postCmd.includes('"pages": 1'));
+
+  const wsCmd = routeDetailToCurl({
+    route: { method: "WS", path: "/api/v1/ws/events" },
+    params: [],
+  });
+  assert.equal(wsCmd, 'websocat "ws://localhost:8000/api/v1/ws/events"');
+
+  const anyCmd = routeDetailToCurl({
+    route: { method: "ANY", path: "/health/" },
+    params: [],
+  });
+  assert.ok(anyCmd.startsWith('curl -X GET "http://localhost:8000/health/"'));
 });
