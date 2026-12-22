@@ -1382,6 +1382,321 @@ class RepositoryAnalyzer:
                             stack.append(base_cls)
         return deps
 
+    def _callee_matches_starlette(
+        self, expr: ast.expr, mod: ModuleIndex, names: set[str]
+    ) -> str | None:
+        dotted = _dotted_name(expr)
+        if not dotted:
+            return None
+        leaf = dotted.split(".")[-1]
+        if leaf not in names:
+            return None
+        root = dotted.split(".")[0]
+        if root in mod.imports:
+            imp = mod.imports[root]
+            if "starlette" in imp or imp.endswith(leaf):
+                return leaf
+            return None
+        return None
+
+    def _emit_starlette_route(
+        self,
+        seen_route_ids: set[str],
+        method: str,
+        prefixes: list[str],
+        local_path: str,
+        sym: FunctionRecord,
+        decl_file: str,
+        decl_line: int,
+    ) -> None:
+        full_path = join_paths([*prefixes, local_path])
+        rid = _short_id(f"starlette:{method}:{full_path}:{decl_file}:{decl_line}:{sym.qualname}")
+        if rid in seen_route_ids:
+            return
+        seen_route_ids.add(rid)
+        doc_first = None
+        raw_doc = ast.get_docstring(sym.node)
+        if raw_doc:
+            first_line = raw_doc.strip().splitlines()[0].strip()
+            if first_line:
+                doc_first = first_line
+        summary = RouteSummary(
+            id=rid,
+            method=method,
+            path=full_path,
+            local_path=local_path,
+            handler_name=sym.name,
+            file=sym.file,
+            line=sym.line,
+            decorator_line=decl_line,
+            tags=[],
+            summary=doc_first,
+            is_async=isinstance(sym.node, ast.AsyncFunctionDef),
+            framework="starlette",
+            github_url=self.github_line_url(decl_file, decl_line),
+            prefix_chain=[p for p in prefixes if p],
+        )
+        entry = RouteEntry(summary=summary, handler=sym, dependencies=[])
+        self.routes.append(entry)
+        self.routes_by_id[rid] = entry
+
+    def _resolve_starlette_routes_list(
+        self, mod: ModuleIndex, expr: ast.expr
+    ) -> tuple[ModuleIndex, list[ast.expr]] | None:
+        if isinstance(expr, (ast.List, ast.Tuple)):
+            return mod, list(expr.elts)
+        dotted = _dotted_name(expr)
+        if not dotted:
+            return None
+        target_mod = mod
+        var_name = dotted
+        if "." in dotted:
+            prefix, attr = dotted.rsplit(".", 1)
+            root = prefix.split(".")[0]
+            if root in mod.imports:
+                resolved_mod_name = mod.imports[root] + prefix[len(root) :]
+                found_mod = self.modules_by_name.get(resolved_mod_name)
+                if found_mod is None:
+                    return None
+                target_mod = found_mod
+                var_name = attr
+        elif dotted in mod.imports:
+            imp = mod.imports[dotted]
+            if "." in imp:
+                mod_name, attr = imp.rsplit(".", 1)
+                found_mod = self.modules_by_name.get(mod_name)
+                if found_mod is not None:
+                    target_mod = found_mod
+                    var_name = attr
+        for stmt in target_mod.tree.body:
+            if (
+                isinstance(stmt, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == var_name for t in stmt.targets)
+                and isinstance(stmt.value, (ast.List, ast.Tuple))
+            ):
+                return target_mod, list(stmt.value.elts)
+            if (
+                isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name)
+                and stmt.target.id == var_name
+                and isinstance(stmt.value, (ast.List, ast.Tuple))
+            ):
+                return target_mod, list(stmt.value.elts)
+        return None
+
+    def _walk_starlette_routes(
+        self,
+        mod: ModuleIndex,
+        expr: ast.expr,
+        prefixes: list[str],
+        seen_route_ids: set[str],
+        visited_lists: set[int] | None = None,
+    ) -> None:
+        if visited_lists is None:
+            visited_lists = set()
+        resolved = self._resolve_starlette_routes_list(mod, expr)
+        if resolved is None:
+            return
+        list_mod, items = resolved
+        if items and id(items[0]) in visited_lists:
+            return
+        if items:
+            visited_lists.add(id(items[0]))
+
+        for item in items:
+            if not isinstance(item, ast.Call):
+                continue
+            kind = self._callee_matches_starlette(
+                item.func, list_mod, {"Route", "WebSocketRoute", "Mount"}
+            )
+            if kind is None or not item.args:
+                continue
+            raw_path = _eval_str_expr(item.args[0], list_mod.string_consts)
+            if raw_path is None:
+                continue
+            local_path = _normalize_path(raw_path)
+
+            if kind == "Mount":
+                sub_routes: ast.expr | None = None
+                for kw in item.keywords:
+                    if kw.arg == "routes":
+                        sub_routes = kw.value
+                        break
+                if sub_routes is not None:
+                    next_prefixes = (
+                        [*prefixes, local_path] if local_path != "/" else list(prefixes)
+                    )
+                    self._walk_starlette_routes(
+                        list_mod, sub_routes, next_prefixes, seen_route_ids, visited_lists
+                    )
+                continue
+
+            endpoint_expr = item.args[1] if len(item.args) >= 2 else None
+            if endpoint_expr is None:
+                for kw in item.keywords:
+                    if kw.arg == "endpoint":
+                        endpoint_expr = kw.value
+                        break
+            if endpoint_expr is None:
+                continue
+            ep_dotted = _dotted_name(endpoint_expr)
+            if not ep_dotted:
+                continue
+            sym, _reason = self._resolve_dotted_in_module(list_mod, ep_dotted)
+            if not isinstance(sym, FunctionRecord):
+                continue
+
+            if kind == "WebSocketRoute":
+                methods = ["WS"]
+            else:
+                methods = ["GET"]
+                for kw in item.keywords:
+                    if kw.arg == "methods":
+                        parsed = [
+                            m.upper().strip()
+                            for m in _eval_str_list(kw.value, list_mod.string_consts)
+                            if m.strip()
+                        ]
+                        if parsed:
+                            methods = list(dict.fromkeys(parsed))
+                        break
+            for method in methods:
+                self._emit_starlette_route(
+                    seen_route_ids,
+                    method,
+                    prefixes,
+                    local_path,
+                    sym,
+                    list_mod.file,
+                    item.lineno,
+                )
+
+    def _discover_starlette_routes(self, seen_route_ids: set[str]) -> None:
+        for mod in self.modules_by_file.values():
+            starlette_vars: set[str] = set()
+            for stmt in mod.tree.body:
+                target_name: str | None = None
+                value: ast.expr | None = None
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and len(stmt.targets) == 1
+                    and isinstance(stmt.targets[0], ast.Name)
+                ):
+                    target_name = stmt.targets[0].id
+                    value = stmt.value
+                elif isinstance(stmt, ast.AnnAssign) and isinstance(
+                    stmt.target, ast.Name
+                ):
+                    target_name = stmt.target.id
+                    value = stmt.value
+                if not target_name or not isinstance(value, ast.Call):
+                    continue
+                if (
+                    self._callee_matches_starlette(value.func, mod, {"Starlette"})
+                    is None
+                ):
+                    continue
+                starlette_vars.add(target_name)
+                for kw in value.keywords:
+                    if kw.arg == "routes":
+                        self._walk_starlette_routes(
+                            mod, kw.value, [], seen_route_ids
+                        )
+                    elif kw.arg == "middleware" and isinstance(
+                        kw.value, (ast.List, ast.Tuple)
+                    ):
+                        for elt in kw.value.elts:
+                            if isinstance(elt, ast.Call) and elt.args:
+                                mw_name = _expr_label(elt.args[0])
+                                self._record_hook(
+                                    "middleware",
+                                    mw_name,
+                                    mod.file,
+                                    getattr(elt, "lineno", stmt.lineno),
+                                )
+                    elif kw.arg == "exception_handlers" and isinstance(
+                        kw.value, ast.Dict
+                    ):
+                        for k_node, v_node in zip(kw.value.keys, kw.value.values):
+                            if k_node is None:
+                                continue
+                            self._record_hook(
+                                "exception_handler",
+                                _expr_label(v_node),
+                                mod.file,
+                                getattr(v_node, "lineno", stmt.lineno),
+                                target=_expr_label(k_node),
+                            )
+                    elif kw.arg == "lifespan" and not (
+                        isinstance(kw.value, ast.Constant) and kw.value.value is None
+                    ):
+                        self._record_hook(
+                            "lifespan",
+                            _expr_label(kw.value),
+                            mod.file,
+                            getattr(kw.value, "lineno", stmt.lineno),
+                        )
+
+            if not starlette_vars:
+                continue
+            for stmt in mod.tree.body:
+                if not (
+                    isinstance(stmt, ast.Expr)
+                    and isinstance(stmt.value, ast.Call)
+                    and isinstance(stmt.value.func, ast.Attribute)
+                    and isinstance(stmt.value.func.value, ast.Name)
+                    and stmt.value.func.value.id in starlette_vars
+                ):
+                    continue
+                call = stmt.value
+                attr = call.func.attr
+                if attr in ("add_route", "add_websocket_route") and len(call.args) >= 2:
+                    raw_path = _eval_str_expr(call.args[0], mod.string_consts)
+                    ep_dotted = _dotted_name(call.args[1])
+                    if not raw_path or not ep_dotted:
+                        continue
+                    sym, _reason = self._resolve_dotted_in_module(mod, ep_dotted)
+                    if not isinstance(sym, FunctionRecord):
+                        continue
+                    local_path = _normalize_path(raw_path)
+                    if attr == "add_websocket_route":
+                        methods = ["WS"]
+                    else:
+                        methods = ["GET"]
+                        for kw in call.keywords:
+                            if kw.arg == "methods":
+                                parsed = [
+                                    m.upper().strip()
+                                    for m in _eval_str_list(kw.value, mod.string_consts)
+                                    if m.strip()
+                                ]
+                                if parsed:
+                                    methods = list(dict.fromkeys(parsed))
+                                break
+                    for method in methods:
+                        self._emit_starlette_route(
+                            seen_route_ids,
+                            method,
+                            [],
+                            local_path,
+                            sym,
+                            mod.file,
+                            call.lineno,
+                        )
+                elif attr == "mount" and call.args:
+                    raw_path = _eval_str_expr(call.args[0], mod.string_consts)
+                    if raw_path:
+                        for kw in call.keywords:
+                            if kw.arg == "routes":
+                                next_prefixes = (
+                                    [_normalize_path(raw_path)]
+                                    if _normalize_path(raw_path) != "/"
+                                    else []
+                                )
+                                self._walk_starlette_routes(
+                                    mod, kw.value, next_prefixes, seen_route_ids
+                                )
+
     def _index_django_middleware(self) -> None:
         for mod in self.modules_by_file.values():
             for stmt in mod.tree.body:
@@ -2773,6 +3088,7 @@ class RepositoryAnalyzer:
 
         self._index_django_middleware()
         self._discover_django_routes(seen_route_ids)
+        self._discover_starlette_routes(seen_route_ids)
 
         self.routes.sort(
             key=lambda r: (
@@ -3302,6 +3618,11 @@ class RepositoryAnalyzer:
             )
         )
         flask_converters: dict[str, str | None] = {}
+        for pname, conv in re.findall(
+            r"\{([A-Za-z_][A-Za-z0-9_]*):([^}]+)\}",
+            entry.summary.path,
+        ):
+            flask_converters[pname] = conv
         for conv, pname in re.findall(
             r"<(?:([A-Za-z_][A-Za-z0-9_]*):)?([A-Za-z_][A-Za-z0-9_]*)>",
             entry.summary.path,

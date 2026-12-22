@@ -1735,6 +1735,37 @@ class ArticleRetrieveUpdateView(RetrieveUpdateAPIView):
     )
 
 
+def test_discovers_starlette_routes_mount_websocket_and_hooks():
+    st_dir = Path(__file__).parent / "fixtures" / "starlette_api"
+    files = {
+        p.relative_to(st_dir).as_posix(): p.read_text(encoding="utf-8")
+        for p in st_dir.rglob("*.py")
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("starlette-id")
+
+    assert summary.frameworks == ["starlette"]
+    by_pair = {(r.method, r.path): r for r in summary.routes}
+    assert ("GET", "/health") in by_pair
+    assert ("GET", "/status") in by_pair
+    assert ("GET", "/api/v1/items") in by_pair
+    assert ("POST", "/api/v1/items") in by_pair
+    assert ("GET", "/api/v1/items/{item_id:int}") in by_pair
+    assert ("WS", "/api/v1/ws/events") in by_pair
+    assert by_pair[("GET", "/api/v1/items/{item_id:int}")].prefix_chain == ["/api/v1"]
+
+    hooks = {(h.kind, h.name) for h in summary.hooks}
+    assert ("middleware", "TrustedHostMiddleware") in hooks
+    assert ("exception_handler", "handle_404") in hooks
+    assert ("lifespan", "app_lifespan") in hooks
+
+    item_route = by_pair[("GET", "/api/v1/items/{item_id:int}")]
+    graph = analyzer.build_route_graph(item_route.id)
+    assert any(n.label == "find_item" and n.resolved for n in graph.nodes)
+    errors = analyzer.extract_route_errors(item_route.id, graph)
+    assert any(e.status_code == "404" and e.detail == "Item missing" for e in errors)
+
+
 
 
 
