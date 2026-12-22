@@ -717,6 +717,45 @@ def test_cli_version_flag(capsys):
     assert f"atlas {__version__}" in capsys.readouterr().out
 
 
+def test_cli_overview_and_diagnostics_json(tmp_path, capsys):
+    import json
+    from atlas.__main__ import main
+
+    ov_out = tmp_path / "overview.json"
+    main(["--dir", str(FIXTURE_DIR), "--overview-json", "--out", str(ov_out)])
+    capsys.readouterr()
+    ov = json.loads(ov_out.read_text(encoding="utf-8"))
+    assert ov["total_routes"] >= 1
+    assert "method_counts" in ov
+    assert "total_resolved_nodes" in ov
+
+    diag_out = tmp_path / "diag.json"
+    main(["--dir", str(FIXTURE_DIR), "--diagnostics-json", "--out", str(diag_out)])
+    capsys.readouterr()
+    diag = json.loads(diag_out.read_text(encoding="utf-8"))
+    assert "total" in diag
+    assert "counts" in diag
+    assert isinstance(diag["items"], list)
+
+    # Error-severity fixture should exit 1 with --diagnostics-json --fail-on-errors.
+    err_dir = tmp_path / "err_app"
+    err_dir.mkdir()
+    (err_dir / "main.py").write_text(
+        "from fastapi import FastAPI\n"
+        "app = FastAPI()\n"
+        "@app.get('/dup')\n"
+        "def a(): return 1\n"
+        "@app.get('/dup')\n"
+        "def b(): return 2\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["--dir", str(err_dir), "--diagnostics-json", "--fail-on-errors"])
+    assert exc.value.code == 1
+    stdout_diag = json.loads(capsys.readouterr().out)
+    assert stdout_diag["counts"].get("error", 0) >= 1
+
+
 
 
 

@@ -88,6 +88,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print route counts, static coverage, hooks, and shared dependencies for --dir and exit.",
     )
     parser.add_argument(
+        "--overview-json",
+        action="store_true",
+        help="Print repository overview JSON for --dir and exit.",
+    )
+    parser.add_argument(
         "--list-schemas",
         action="store_true",
         help="Print discovered Pydantic, SQLModel, TypedDict, and dataclass schemas for --dir and exit.",
@@ -138,9 +143,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print static diagnostic findings for --dir and exit.",
     )
     parser.add_argument(
+        "--diagnostics-json",
+        action="store_true",
+        help="Print static diagnostic findings as JSON for --dir and exit.",
+    )
+    parser.add_argument(
         "--fail-on-errors",
         action="store_true",
-        help="When used with --diagnostics, exit with code 1 if any error-severity finding is reported.",
+        help="When used with --diagnostics or --diagnostics-json, exit with code 1 if any error-severity finding is reported.",
     )
     parser.add_argument(
         "--export-openapi",
@@ -200,10 +210,12 @@ def main(argv: list[str] | None = None) -> None:
         args.list_routes
         or args.list_schemas
         or args.overview
+        or args.overview_json
         or args.architecture
         or args.usages is not None
         or args.check_coverage is not None
         or args.diagnostics
+        or args.diagnostics_json
         or args.export_openapi
         or args.export_site
         or args.diff is not None
@@ -236,6 +248,11 @@ def main(argv: list[str] | None = None) -> None:
                 print(
                     f"{route.method:<7} {route.path}  ({route.handler_name} @ {route.file}:{route.decorator_line})"
                 )
+            return
+
+        if args.overview_json:
+            overview = svc.get_overview(summary.analysis_id)
+            _emit_output(overview.model_dump_json(indent=2), args.out)
             return
 
         if args.overview:
@@ -303,6 +320,13 @@ def main(argv: list[str] | None = None) -> None:
                     f"Error: coverage {pct:.1f}% is below threshold {args.check_coverage:.1f}%.",
                     file=sys.stderr,
                 )
+                raise SystemExit(1)
+            return
+
+        if args.diagnostics_json:
+            diag = svc.get_diagnostics(summary.analysis_id)
+            _emit_output(diag.model_dump_json(indent=2), args.out)
+            if args.fail_on_errors and diag.counts.get("error", 0) > 0:
                 raise SystemExit(1)
             return
 
