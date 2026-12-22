@@ -888,6 +888,8 @@ button:disabled {
 
 .meta-chip-label {
   color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .meta-chip.is-resolved {
