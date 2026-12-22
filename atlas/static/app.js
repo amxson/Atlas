@@ -27,6 +27,7 @@ import {
 
 const SAMPLE_REPO_URL = "https://github.com/testdrivenio/fastapi-crud-async";
 const RECENT_REPOS_KEY = "atlas:recent-repos";
+const THEME_KEY = "atlas:theme";
 
 const els = {
   form: document.getElementById("analyze-form"),
@@ -37,6 +38,7 @@ const els = {
   analyzeBtn: document.getElementById("analyze-btn"),
   sampleBtn: document.getElementById("sample-btn"),
   shortcutsBtn: document.getElementById("shortcuts-btn"),
+  themeToggleBtn: document.getElementById("theme-toggle-btn"),
   shortcutsModal: document.getElementById("shortcuts-modal"),
   shortcutsClose: document.getElementById("shortcuts-close"),
   paletteBtn: document.getElementById("palette-btn"),
@@ -2716,6 +2718,55 @@ function setShortcutsOpen(open) {
   }
 }
 
+function applyTheme(theme) {
+  const isDark = theme === "dark";
+  if (isDark) {
+    document.documentElement.dataset.theme = "dark";
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  if (els.themeToggleBtn) {
+    els.themeToggleBtn.textContent = isDark ? "Light" : "Dark";
+    els.themeToggleBtn.setAttribute("aria-pressed", String(isDark));
+    els.themeToggleBtn.setAttribute(
+      "aria-label",
+      isDark ? "Switch to light theme" : "Switch to dark theme"
+    );
+  }
+}
+
+function getInitialTheme() {
+  try {
+    const saved = window.localStorage.getItem(THEME_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+  } catch (_err) {
+    // Ignore storage access errors in restricted contexts.
+  }
+  if (
+    window.matchMedia &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  ) {
+    return "dark";
+  }
+  return "light";
+}
+
+function toggleTheme() {
+  const next =
+    document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme(next);
+  try {
+    window.localStorage.setItem(THEME_KEY, next);
+  } catch (_err) {
+    // Ignore storage access errors in restricted contexts.
+  }
+}
+
+if (els.themeToggleBtn) {
+  els.themeToggleBtn.addEventListener("click", () => toggleTheme());
+}
+applyTheme(getInitialTheme());
+
 els.shortcutsBtn.addEventListener("click", () =>
   setShortcutsOpen(els.shortcutsModal.hidden)
 );
@@ -2798,13 +2849,25 @@ function getPaletteActions() {
       }
     );
   }
-  actions.push({
-    id: "shortcuts",
-    label: "Show Keyboard Shortcuts",
-    description: "View all keyboard bindings",
-    shortcut: "?",
-    run: () => setShortcutsOpen(true),
-  });
+  actions.push(
+    {
+      id: "theme-toggle",
+      label:
+        document.documentElement.dataset.theme === "dark"
+          ? "Switch to Light Theme"
+          : "Switch to Dark Theme",
+      description: "Toggle Night Cartography dark mode",
+      shortcut: "t",
+      run: () => toggleTheme(),
+    },
+    {
+      id: "shortcuts",
+      label: "Show Keyboard Shortcuts",
+      description: "View all keyboard bindings",
+      shortcut: "?",
+      run: () => setShortcutsOpen(true),
+    }
+  );
   return actions;
 }
 
@@ -3103,6 +3166,12 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "v" && state.routeDetail) {
     e.preventDefault();
     toggleOrientation();
+    return;
+  }
+
+  if (e.key === "t") {
+    e.preventDefault();
+    toggleTheme();
     return;
   }
 
