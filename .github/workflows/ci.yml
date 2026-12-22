@@ -30,7 +30,7 @@ jobs:
         run: pytest -v
 
       - name: Run Node test suite
-        run: node --test tests/test_layout.mjs tests/test_navigation.mjs tests/test_export.mjs
+        run: node --test tests/test_layout.mjs tests/test_navigation.mjs tests/test_export.mjs tests/test_highlight.mjs
 
       - name: Run FastAPI fixture CLI smoke checks
         run: |
@@ -46,3 +46,6 @@ jobs:
         run: |
           atlas --dir tests/fixtures/django_tasks_api --overview
           atlas --dir tests/fixtures/django_tasks_api --check-coverage 50
+          atlas --dir tests/fixtures/django_tasks_api --diagnostics
+          atlas --dir tests/fixtures/django_tasks_api --export-openapi --out /tmp/openapi.json
+          atlas --dir tests/fixtures/django_tasks_api --export-site --out /tmp/docs.html

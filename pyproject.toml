@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atlas"
-version = "0.2.0"
-description = "Interactive FastAPI and Flask route call-graph explorer for GitHub repositories"
+version = "0.3.0"
+description = "Interactive FastAPI, Flask, and Django route call-graph explorer for GitHub repositories"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
