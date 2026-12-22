@@ -513,13 +513,25 @@ class AnalysisService:
         self._cache.move_to_end(analysis_id)
         graphs: dict[str, RouteGraph] = {}
         return_anns: dict[str, str | None] = {}
+        params_map: dict[str, list] = {}
+        kwargs_map: dict[str, bool] = {}
         for route in cached.summary.routes:
             graphs[route.id] = self._get_or_build_graph(cached, route.id)
+            params_map[route.id] = cached.analyzer.extract_route_params(route.id)
             entry = cached.analyzer.routes_by_id.get(route.id)
             return_anns[route.id] = (
                 entry.handler.return_annotation if entry is not None else None
             )
-        return run_diagnostics(cached.summary.routes, graphs, return_anns)
+            kwargs_map[route.id] = bool(
+                entry is not None and entry.handler.node.args.kwarg is not None
+            )
+        return run_diagnostics(
+            cached.summary.routes,
+            graphs,
+            return_anns,
+            params_by_route_id=params_map,
+            has_var_kwargs=kwargs_map,
+        )
 
     def get_openapi_spec(self, analysis_id: str) -> dict[str, object]:
         cached = self._cache.get(analysis_id)

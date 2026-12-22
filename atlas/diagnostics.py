@@ -1,4 +1,4 @@
-"""Deterministic static diagnostics for analyzed FastAPI, Flask, and Django routes."""
+"""Deterministic static diagnostics for analyzed FastAPI, Flask, Django, and Starlette routes."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from atlas.models import (
     DiagnosticItem,
     RepoDiagnosticsResponse,
     RouteGraph,
+    RouteParam,
     RouteSummary,
 )
 
@@ -50,15 +51,63 @@ def _is_204_status(status_code: str | None) -> bool:
     return "204" in status_code or "NO_CONTENT" in status_code.upper()
 
 
+def _extract_path_param_names(path: str) -> set[str]:
+    names = set(re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)(?::[^}]*)?\}", path))
+    for _, pname in re.findall(
+        r"<(?:([A-Za-z_][A-Za-z0-9_]*):)?([A-Za-z_][A-Za-z0-9_]*)>", path
+    ):
+        names.add(pname)
+    for pname in re.findall(r"\(\?P<([A-Za-z_][A-Za-z0-9_]*)>", path):
+        names.add(pname)
+    return names
+
+
+def _find_call_cycle(graph: RouteGraph) -> list[str] | None:
+    label_by_id = {n.id: n.label for n in graph.nodes}
+    adj: dict[str, list[str]] = {}
+    for edge in graph.edges:
+        if edge.resolved:
+            adj.setdefault(edge.source, []).append(edge.target)
+    color: dict[str, int] = {}
+    stack: list[str] = []
+
+    def dfs(node_id: str) -> list[str] | None:
+        color[node_id] = 1
+        stack.append(node_id)
+        for nxt in adj.get(node_id, []):
+            state = color.get(nxt, 0)
+            if state == 1:
+                idx = stack.index(nxt)
+                return [label_by_id.get(nid, nid) for nid in [*stack[idx:], nxt]]
+            if state == 0:
+                found = dfs(nxt)
+                if found is not None:
+                    return found
+        stack.pop()
+        color[node_id] = 2
+        return None
+
+    for node in graph.nodes:
+        if node.resolved and color.get(node.id, 0) == 0:
+            found = dfs(node.id)
+            if found is not None:
+                return found
+    return None
+
+
 def run_diagnostics(
     routes: list[RouteSummary],
     graphs_by_route_id: dict[str, RouteGraph],
     return_annotations: dict[str, str | None] | None = None,
+    params_by_route_id: dict[str, list[RouteParam]] | None = None,
+    has_var_kwargs: dict[str, bool] | None = None,
 ) -> RepoDiagnosticsResponse:
     """Evaluate static checks across routes and return sorted findings."""
     items: list[DiagnosticItem] = []
     seen_keys: dict[tuple[str, str], list[RouteSummary]] = {}
     ret_anns = return_annotations or {}
+    params_map = params_by_route_id or {}
+    kwargs_map = has_var_kwargs or {}
 
     for route in routes:
         key = _normalize_route_key(route.method, route.path)
@@ -171,6 +220,45 @@ def run_diagnostics(
                     severity="info",
                     code="high_fanout",
                     message=f"Route {route.method} {route.path} fans out to {len(downstream)} downstream nodes.",
+                    route_id=route.id,
+                    method=route.method,
+                    path=route.path,
+                    file=route.file,
+                    line=route.decorator_line,
+                    github_url=route.github_url,
+                )
+            )
+
+        if (
+            route.id in params_map
+            and route.framework != "starlette"
+            and not kwargs_map.get(route.id, False)
+        ):
+            path_params = _extract_path_param_names(route.path)
+            handler_params = {p.name for p in params_map[route.id]}
+            missing = sorted(path_params - handler_params)
+            if missing:
+                items.append(
+                    DiagnosticItem(
+                        severity="warning",
+                        code="path_param_mismatch",
+                        message=f"Path parameter(s) {', '.join(missing)} missing from handler signature on {route.method} {route.path}.",
+                        route_id=route.id,
+                        method=route.method,
+                        path=route.path,
+                        file=route.file,
+                        line=route.decorator_line,
+                        github_url=route.github_url,
+                    )
+                )
+
+        cycle = _find_call_cycle(graph)
+        if cycle:
+            items.append(
+                DiagnosticItem(
+                    severity="info",
+                    code="call_cycle",
+                    message=f"Recursive or cyclic call path detected: {' -> '.join(cycle[:5])}.",
                     route_id=route.id,
                     method=route.method,
                     path=route.path,

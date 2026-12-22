@@ -1,7 +1,7 @@
 """Unit tests for deterministic static diagnostics."""
 
 from atlas.diagnostics import run_diagnostics
-from atlas.models import GraphNode, RouteGraph, RouteSummary
+from atlas.models import GraphEdge, GraphNode, RouteGraph, RouteParam, RouteSummary
 
 
 def _route(
@@ -99,3 +99,44 @@ def test_detects_unprotected_write_high_unresolved_and_high_fanout():
     assert "missing_response_model" not in codes
     assert res.counts["warning"] == 2
     assert res.counts["info"] == 1
+
+
+def test_detects_path_param_mismatch_and_call_cycle():
+    r_fa = _route("fa", "GET", "/orders/{order_id}", response_model="OrderOut")
+    r_st = _route("st", "GET", "/items/{item_id:int}", framework="starlette")
+    r_kw = _route("kw", "GET", "/docs/{doc_id}", response_model="DocOut")
+
+    cyc_graph = RouteGraph(
+        route_id="fa",
+        nodes=[
+            _node("r", "GET /orders/{order_id}", "route", True),
+            _node("a", "func_a", "function", True),
+            _node("b", "func_b", "function", True),
+        ],
+        edges=[
+            GraphEdge(id="e1", source="r", target="a", kind="call", resolved=True, file="a.py", line=1, code="func_a()", label="L1"),
+            GraphEdge(id="e2", source="a", target="b", kind="call", resolved=True, file="a.py", line=2, code="func_b()", label="L2"),
+            GraphEdge(id="e3", source="b", target="a", kind="call", resolved=True, file="a.py", line=3, code="func_a()", label="L3"),
+        ],
+    )
+    empty_g = lambda rid: RouteGraph(route_id=rid, nodes=[_node("r", rid, "route", True)], edges=[])
+
+    res = run_diagnostics(
+        [r_fa, r_st, r_kw],
+        {"fa": cyc_graph, "st": empty_g("st"), "kw": empty_g("kw")},
+        params_by_route_id={
+            "fa": [RouteParam(name="wrong_id", source="query")],
+            "st": [RouteParam(name="request", source="body_or_query")],
+            "kw": [],
+        },
+        has_var_kwargs={"kw": True},
+    )
+
+    mismatches = [i for i in res.items if i.code == "path_param_mismatch"]
+    assert len(mismatches) == 1
+    assert mismatches[0].route_id == "fa"
+    assert "order_id" in mismatches[0].message
+
+    cycles = [i for i in res.items if i.code == "call_cycle"]
+    assert len(cycles) == 1
+    assert "func_a -> func_b -> func_a" in cycles[0].message
