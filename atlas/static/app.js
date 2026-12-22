@@ -22,6 +22,7 @@ import {
   nextRouteId,
   parseHashState,
   recordRecentRepo,
+  searchCommandPaletteItems,
 } from "./navigation.js";
 
 const SAMPLE_REPO_URL = "https://github.com/testdrivenio/fastapi-crud-async";
@@ -38,6 +39,12 @@ const els = {
   shortcutsBtn: document.getElementById("shortcuts-btn"),
   shortcutsModal: document.getElementById("shortcuts-modal"),
   shortcutsClose: document.getElementById("shortcuts-close"),
+  paletteBtn: document.getElementById("palette-btn"),
+  paletteModal: document.getElementById("palette-modal"),
+  paletteInput: document.getElementById("palette-input"),
+  paletteCount: document.getElementById("palette-count"),
+  paletteList: document.getElementById("palette-list"),
+  paletteClose: document.getElementById("palette-close"),
   errorBanner: document.getElementById("error-banner"),
   errorText: document.getElementById("error-text"),
   errorDismiss: document.getElementById("error-dismiss"),
@@ -177,6 +184,9 @@ const state = {
   archCache: new Map(),
   diagCache: new Map(),
   filesCache: new Map(),
+  schemasCache: new Map(),
+  paletteItems: [],
+  paletteIndex: 0,
   diagFilter: "all",
   overviewTab: "summary",
   graphFocused: false,
@@ -2454,9 +2464,11 @@ async function loadAndRenderOverview() {
       return;
     }
     const schemasPayload = scRes.ok ? await scRes.json() : { schemas: [] };
+    const schemas = Array.isArray(schemasPayload.schemas) ? schemasPayload.schemas : [];
+    state.schemasCache.set(aid, schemas);
     const merged = {
       ...data,
-      schemas: Array.isArray(schemasPayload.schemas) ? schemasPayload.schemas : [],
+      schemas,
     };
     state.overviewCache.set(aid, merged);
     renderOverview(merged);
@@ -2714,8 +2726,303 @@ els.shortcutsModal.addEventListener("click", (e) => {
   }
 });
 
+function getPaletteActions() {
+  const hasAnalysis = Boolean(state.analysis?.analysis_id);
+  const actions = [];
+  if (hasAnalysis) {
+    actions.push(
+      {
+        id: "overview-summary",
+        label: "Open Repository Overview",
+        description: "Methods, static coverage, and shared dependencies",
+        shortcut: "o",
+        run: () => {
+          state.overviewTab = "summary";
+          setOverviewOpen(true);
+        },
+      },
+      {
+        id: "overview-files",
+        label: "Browse Analyzed Files",
+        description: "Filter Python files and open source reader",
+        shortcut: "FILES",
+        run: () => {
+          state.overviewTab = "files";
+          setOverviewOpen(true);
+        },
+      },
+      {
+        id: "overview-diagnostics",
+        label: "Inspect Static Diagnostics",
+        description: "Review route warnings, cycles, and mismatches",
+        shortcut: "DIAG",
+        run: () => {
+          state.overviewTab = "diagnostics";
+          setOverviewOpen(true);
+        },
+      },
+      {
+        id: "overview-architecture",
+        label: "Open Architecture Map",
+        description: "Module-to-dependency SVG overview",
+        shortcut: "ARCH",
+        run: () => {
+          state.overviewTab = "architecture";
+          setOverviewOpen(true);
+        },
+      }
+    );
+  }
+  if (state.routeDetail) {
+    actions.push(
+      {
+        id: "graph-fit",
+        label: "Fit Graph to View",
+        description: "Center and scale active route call graph",
+        shortcut: "f",
+        run: () => renderer.fitToContainer(),
+      },
+      {
+        id: "graph-focus",
+        label: "Toggle Graph Focus Mode",
+        description: "Expand the graph panel fullscreen",
+        shortcut: "z",
+        run: () => setGraphFocused(!state.graphFocused),
+      },
+      {
+        id: "graph-orient",
+        label: "Toggle Graph Layout Orientation",
+        description: "Switch between horizontal and vertical layers",
+        shortcut: "v",
+        run: () => toggleOrientation(),
+      }
+    );
+  }
+  actions.push({
+    id: "shortcuts",
+    label: "Show Keyboard Shortcuts",
+    description: "View all keyboard bindings",
+    shortcut: "?",
+    run: () => setShortcutsOpen(true),
+  });
+  return actions;
+}
+
+function renderPaletteResults() {
+  const listEl = els.paletteList;
+  const countEl = els.paletteCount;
+  if (!listEl) return;
+  const aid = state.analysis?.analysis_id;
+  const query = els.paletteInput?.value || "";
+  const items = searchCommandPaletteItems(
+    {
+      routes: state.analysis?.routes || [],
+      files: (aid && state.filesCache.get(aid)) || [],
+      schemas: (aid && state.schemasCache.get(aid)) || [],
+      actions: getPaletteActions(),
+    },
+    query,
+    20
+  );
+  state.paletteItems = items;
+  if (state.paletteIndex >= items.length) {
+    state.paletteIndex = Math.max(0, items.length - 1);
+  }
+  if (countEl) {
+    countEl.textContent = items.length ? `${items.length}` : "0";
+  }
+  listEl.innerHTML = "";
+  if (items.length === 0) {
+    const li = document.createElement("li");
+    li.className = "palette-empty muted";
+    li.textContent = query.trim()
+      ? `No matches for "${query.trim()}".`
+      : "Analyze a repository to search routes, files, and schemas.";
+    listEl.appendChild(li);
+    return;
+  }
+  items.forEach((item, idx) => {
+    const li = document.createElement("li");
+    li.role = "option";
+    li.setAttribute("aria-selected", String(idx === state.paletteIndex));
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `palette-item${idx === state.paletteIndex ? " is-selected" : ""}`;
+    const badge = document.createElement("span");
+    badge.className = `palette-badge palette-kind-${item.kind}`;
+    badge.textContent = item.badge;
+    const text = document.createElement("span");
+    text.className = "palette-item-text";
+    const label = document.createElement("span");
+    label.className = "palette-item-label mono-meta";
+    label.textContent = item.label;
+    const sub = document.createElement("span");
+    sub.className = "palette-item-sub muted";
+    sub.textContent = item.sublabel;
+    text.appendChild(label);
+    if (item.sublabel) {
+      text.appendChild(sub);
+    }
+    btn.appendChild(badge);
+    btn.appendChild(text);
+    btn.addEventListener("mouseenter", () => {
+      state.paletteIndex = idx;
+      updatePaletteActiveRow();
+    });
+    btn.addEventListener("click", () => executePaletteItem(item));
+    li.appendChild(btn);
+    listEl.appendChild(li);
+  });
+}
+
+function updatePaletteActiveRow() {
+  if (!els.paletteList) return;
+  const rows = els.paletteList.querySelectorAll(".palette-item");
+  rows.forEach((btn, idx) => {
+    const active = idx === state.paletteIndex;
+    btn.classList.toggle("is-selected", active);
+    btn.parentElement?.setAttribute("aria-selected", String(active));
+    if (active) {
+      btn.scrollIntoView({ block: "nearest" });
+    }
+  });
+}
+
+async function ensurePaletteData() {
+  const aid = state.analysis?.analysis_id;
+  if (!aid) return;
+  const tasks = [];
+  if (!state.filesCache.has(aid)) {
+    tasks.push(
+      fetch(`/api/analyses/${encodeURIComponent(aid)}/files`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && Array.isArray(data.files)) {
+            state.filesCache.set(aid, data.files);
+          }
+        })
+        .catch(() => {})
+    );
+  }
+  if (!state.schemasCache.has(aid)) {
+    tasks.push(
+      fetch(`/api/analyses/${encodeURIComponent(aid)}/schemas`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && Array.isArray(data.schemas)) {
+            state.schemasCache.set(aid, data.schemas);
+          }
+        })
+        .catch(() => {})
+    );
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+    if (els.paletteModal && !els.paletteModal.hidden) {
+      renderPaletteResults();
+    }
+  }
+}
+
+function executePaletteItem(item) {
+  if (!item) return;
+  setPaletteOpen(false);
+  if (item.kind === "route" && item.payload?.id) {
+    selectRoute(item.payload.id);
+    if (window.innerWidth <= 860) {
+      setMobileTab("graph");
+    }
+    return;
+  }
+  if (item.kind === "file" && item.payload?.path) {
+    openFileViewer(item.payload.path, 1);
+    return;
+  }
+  if (item.kind === "schema") {
+    if (item.payload?.file) {
+      openFileViewer(item.payload.file, item.payload.line || 1);
+    } else {
+      state.overviewTab = "schemas";
+      setOverviewOpen(true);
+    }
+    return;
+  }
+  if (item.kind === "action" && typeof item.payload?.run === "function") {
+    item.payload.run();
+  }
+}
+
+function setPaletteOpen(open) {
+  if (!els.paletteModal || !els.paletteBtn) return;
+  els.paletteModal.hidden = !open;
+  els.paletteBtn.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  state.paletteIndex = 0;
+  if (els.paletteInput) {
+    els.paletteInput.value = "";
+  }
+  renderPaletteResults();
+  setTimeout(() => els.paletteInput?.focus(), 0);
+  ensurePaletteData();
+}
+
+if (els.paletteBtn) {
+  els.paletteBtn.addEventListener("click", () =>
+    setPaletteOpen(els.paletteModal.hidden)
+  );
+}
+if (els.paletteClose) {
+  els.paletteClose.addEventListener("click", () => setPaletteOpen(false));
+}
+if (els.paletteModal) {
+  els.paletteModal.addEventListener("click", (e) => {
+    if (e.target === els.paletteModal) {
+      setPaletteOpen(false);
+    }
+  });
+}
+if (els.paletteInput) {
+  els.paletteInput.addEventListener("input", () => {
+    state.paletteIndex = 0;
+    renderPaletteResults();
+  });
+  els.paletteInput.addEventListener("keydown", (e) => {
+    const count = state.paletteItems.length;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (count > 0) {
+        state.paletteIndex = (state.paletteIndex + 1) % count;
+        updatePaletteActiveRow();
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (count > 0) {
+        state.paletteIndex = (state.paletteIndex - 1 + count) % count;
+        updatePaletteActiveRow();
+      }
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      executePaletteItem(state.paletteItems[state.paletteIndex]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setPaletteOpen(false);
+    }
+  });
+}
+
 document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    setPaletteOpen(els.paletteModal ? els.paletteModal.hidden : false);
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  if (els.paletteModal && !els.paletteModal.hidden && e.key === "Escape") {
+    e.preventDefault();
+    setPaletteOpen(false);
+    return;
+  }
 
   if (els.fileViewerModal && !els.fileViewerModal.hidden && e.key === "Escape") {
     e.preventDefault();

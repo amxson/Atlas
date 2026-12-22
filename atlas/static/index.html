@@ -52,6 +52,16 @@
           Sample repo
         </button>
         <button
+          id="palette-btn"
+          type="button"
+          class="btn-ghost palette-trigger"
+          title="Search routes, files, schemas, and actions (Ctrl+K)"
+          aria-label="Open command palette"
+          aria-expanded="false"
+        >
+          Search <span class="palette-kbd">⌘K</span>
+        </button>
+        <button
           id="shortcuts-btn"
           type="button"
           class="btn-ghost shortcuts-trigger"
@@ -542,6 +552,27 @@
       </div>
     </div>
 
+    <div id="palette-modal" class="modal-backdrop palette-backdrop" role="dialog" aria-modal="true" aria-label="Command palette" hidden>
+      <div class="modal-card palette-card">
+        <div class="palette-search-row">
+          <label class="sr-only" for="palette-input">Search routes, files, schemas, and actions</label>
+          <input
+            id="palette-input"
+            class="palette-input"
+            type="search"
+            placeholder="Jump to route, file, schema, or action…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <span id="palette-count" class="muted mono-meta"></span>
+          <button id="palette-close" type="button" class="btn-ghost" aria-label="Close command palette">
+            Esc
+          </button>
+        </div>
+        <ul id="palette-list" class="palette-list" role="listbox" aria-label="Command palette results"></ul>
+      </div>
+    </div>
+
     <div id="shortcuts-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>
       <div class="modal-card">
         <div class="modal-head">
@@ -551,6 +582,10 @@
           </button>
         </div>
         <dl class="shortcuts-list">
+          <div class="shortcut-row">
+            <dt><kbd>Ctrl+K</kbd> / <kbd>⌘K</kbd></dt>
+            <dd>Open command palette to jump to routes, files, or schemas</dd>
+          </div>
           <div class="shortcut-row">
             <dt><kbd>←</kbd> / <kbd>→</kbd></dt>
             <dd>Step backward or forward through the walkthrough</dd>
