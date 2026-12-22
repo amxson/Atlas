@@ -1,6 +1,10 @@
 import { GraphRenderer } from "./graph.js";
 import { highlightPythonLine } from "./highlight.js";
-import { filterGraphByMode, findMatchingNodeIds } from "./layout.js";
+import {
+  filterGraphByDepth,
+  filterGraphByMode,
+  findMatchingNodeIds,
+} from "./layout.js";
 import {
   computePngExportSize,
   graphToMermaid,
@@ -101,6 +105,7 @@ const els = {
   compareResults: document.getElementById("compare-results"),
   graphFocusBtn: document.getElementById("graph-focus-btn"),
   graphFilterBar: document.getElementById("graph-filter-bar"),
+  graphDepthBar: document.getElementById("graph-depth-bar"),
   graphSearchInput: document.getElementById("graph-search-input"),
   graphSearchCount: document.getElementById("graph-search-count"),
   graphTruncatedNote: document.getElementById("graph-truncated-note"),
@@ -154,6 +159,7 @@ const state = {
   deepSearchTimer: null,
   methodFilter: "ALL",
   graphFilter: "all",
+  graphMaxDepth: null,
   graphSearchMatches: [],
   graphSearchIndex: 0,
   snippetTab: "call",
@@ -288,6 +294,14 @@ function renderRecentRepos(items = loadRecentRepos()) {
   }
 }
 
+function getDisplayedGraph() {
+  if (!state.routeDetail?.graph) return null;
+  return filterGraphByDepth(
+    filterGraphByMode(state.routeDetail.graph, state.graphFilter),
+    state.graphMaxDepth
+  );
+}
+
 function applyGraphSearch({ resetIndex = true } = {}) {
   const input = els.graphSearchInput;
   const countEl = els.graphSearchCount;
@@ -303,7 +317,7 @@ function applyGraphSearch({ resetIndex = true } = {}) {
     return;
   }
 
-  const displayedGraph = filterGraphByMode(state.routeDetail.graph, state.graphFilter);
+  const displayedGraph = getDisplayedGraph();
   const matches = findMatchingNodeIds(displayedGraph, query);
   state.graphSearchMatches = matches;
   if (resetIndex || state.graphSearchIndex >= matches.length) {
@@ -319,11 +333,20 @@ function applyGraphSearch({ resetIndex = true } = {}) {
 }
 
 function updateGraphFilterButtons() {
-  if (!els.graphFilterBar) return;
-  for (const btn of els.graphFilterBar.querySelectorAll("[data-graph-filter]")) {
-    const active = btn.dataset.graphFilter === state.graphFilter;
-    btn.classList.toggle("is-active", active);
-    btn.setAttribute("aria-pressed", String(active));
+  if (els.graphFilterBar) {
+    for (const btn of els.graphFilterBar.querySelectorAll("[data-graph-filter]")) {
+      const active = btn.dataset.graphFilter === state.graphFilter;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+  }
+  if (els.graphDepthBar) {
+    const cur = state.graphMaxDepth === null ? "all" : String(state.graphMaxDepth);
+    for (const btn of els.graphDepthBar.querySelectorAll("[data-graph-depth]")) {
+      const active = btn.dataset.graphDepth === cur;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
   }
 }
 
@@ -1267,11 +1290,12 @@ async function selectRoute(
     }
 
     state.graphFilter = "all";
+    state.graphMaxDepth = null;
     updateGraphFilterButtons();
     if (els.graphSearchInput) {
       els.graphSearchInput.value = "";
     }
-    renderer.setGraph(filterGraphByMode(data.graph, state.graphFilter), state.orientation);
+    renderer.setGraph(getDisplayedGraph(), state.orientation);
     applyGraphSearch();
     renderLessonList();
     const startIdx =
@@ -1605,10 +1629,23 @@ if (els.graphFilterBar) {
     state.graphFilter = mode;
     updateGraphFilterButtons();
     if (state.routeDetail?.graph) {
-      renderer.setGraph(
-        filterGraphByMode(state.routeDetail.graph, state.graphFilter),
-        state.orientation
-      );
+      renderer.setGraph(getDisplayedGraph(), state.orientation);
+      applyGraphSearch();
+      renderLessonStep(state.stepIndex);
+    }
+  });
+}
+if (els.graphDepthBar) {
+  els.graphDepthBar.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-graph-depth]");
+    if (!btn) return;
+    const raw = btn.dataset.graphDepth || "all";
+    const next = raw === "all" ? null : Number(raw);
+    if (next === state.graphMaxDepth) return;
+    state.graphMaxDepth = Number.isFinite(next) ? next : null;
+    updateGraphFilterButtons();
+    if (state.routeDetail?.graph) {
+      renderer.setGraph(getDisplayedGraph(), state.orientation);
       applyGraphSearch();
       renderLessonStep(state.stepIndex);
     }

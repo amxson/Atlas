@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   computeConnectedNeighborhood,
   computeGraphLayout,
+  filterGraphByDepth,
   filterGraphByMode,
   findMatchingNodeIds,
 } from "../atlas/static/layout.js";
@@ -184,4 +185,31 @@ test("findMatchingNodeIds matches label, qualname, file, and kind case-insensiti
   assert.deepEqual(findMatchingNodeIds(graph, "unresolved"), ["u1"]);
   assert.deepEqual(findMatchingNodeIds(graph, "app."), ["r", "d1", "f1"]);
   assert.deepEqual(findMatchingNodeIds(null, "abc"), []);
+});
+
+test("filterGraphByDepth trims nodes and edges beyond maxDepth", () => {
+  const graph = {
+    nodes: [
+      { id: "n0", depth: 0 },
+      { id: "n1", depth: 1 },
+      { id: "n2", depth: 2 },
+      { id: "n3", depth: 3 },
+    ],
+    edges: [
+      { id: "e01", source: "n0", target: "n1" },
+      { id: "e12", source: "n1", target: "n2" },
+      { id: "e23", source: "n2", target: "n3" },
+    ],
+  };
+
+  assert.equal(filterGraphByDepth(graph, null).nodes.length, 4);
+  assert.equal(filterGraphByDepth(graph, Infinity).edges.length, 3);
+
+  const d1 = filterGraphByDepth(graph, 1);
+  assert.deepEqual(d1.nodes.map((n) => n.id), ["n0", "n1"]);
+  assert.deepEqual(d1.edges.map((e) => e.id), ["e01"]);
+
+  const d2 = filterGraphByDepth(graph, 2);
+  assert.deepEqual(d2.nodes.map((n) => n.id), ["n0", "n1", "n2"]);
+  assert.deepEqual(d2.edges.map((e) => e.id), ["e01", "e12"]);
 });

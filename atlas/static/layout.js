@@ -410,3 +410,26 @@ export function findMatchingNodeIds(graph, query) {
   }
   return matches;
 }
+
+/**
+ * Restrict a RouteGraph to nodes within `maxDepth` hops from the route root.
+ * Passing null, undefined, or a non-finite number returns the graph unchanged.
+ * @param {object} graph
+ * @param {number|null|undefined} maxDepth
+ * @returns {object}
+ */
+export function filterGraphByDepth(graph, maxDepth) {
+  if (!graph) return graph;
+  if (maxDepth === null || maxDepth === undefined || !Number.isFinite(maxDepth)) {
+    return graph;
+  }
+  const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph.edges) ? graph.edges : [];
+  const keptNodes = nodes.filter((n) => (Number.isInteger(n.depth) ? n.depth : 0) <= maxDepth);
+  const keptIds = new Set(keptNodes.map((n) => n.id));
+  return {
+    ...graph,
+    nodes: keptNodes,
+    edges: edges.filter((e) => keptIds.has(e.source) && keptIds.has(e.target)),
+  };
+}
