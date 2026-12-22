@@ -362,3 +362,46 @@ class RepoFileContent(BaseModel):
     lines: list[SourceLine] = Field(default_factory=list)
     routes: list[RouteSummary] = Field(default_factory=list)
     github_url: str | None = None
+
+
+class RouteDiffChange(BaseModel):
+    """Field-level diff for one route present in both snapshots."""
+
+    key: str
+    method: str
+    path: str
+    added_deps: list[str] = Field(default_factory=list)
+    removed_deps: list[str] = Field(default_factory=list)
+    added_calls: list[str] = Field(default_factory=list)
+    removed_calls: list[str] = Field(default_factory=list)
+    added_params: list[str] = Field(default_factory=list)
+    removed_params: list[str] = Field(default_factory=list)
+    added_errors: list[str] = Field(default_factory=list)
+    removed_errors: list[str] = Field(default_factory=list)
+    status_changed: str | None = None
+    response_model_changed: str | None = None
+    deprecated_changed: str | None = None
+
+
+class SchemaDiffChange(BaseModel):
+    """Field-level diff for one schema present in both snapshots."""
+
+    name: str
+    added_fields: list[str] = Field(default_factory=list)
+    removed_fields: list[str] = Field(default_factory=list)
+
+
+class AnalysisDiff(BaseModel):
+    """Static comparison between two Atlas analysis snapshots."""
+
+    before_label: str
+    after_label: str
+    added_routes: list[str] = Field(default_factory=list)
+    removed_routes: list[str] = Field(default_factory=list)
+    changed_routes: list[RouteDiffChange] = Field(default_factory=list)
+    added_schemas: list[str] = Field(default_factory=list)
+    removed_schemas: list[str] = Field(default_factory=list)
+    changed_schemas: list[SchemaDiffChange] = Field(default_factory=list)
+    before_coverage_pct: float = 0.0
+    after_coverage_pct: float = 0.0
+    coverage_delta_pct: float = 0.0
