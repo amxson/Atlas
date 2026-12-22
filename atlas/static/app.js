@@ -1350,7 +1350,9 @@ async function applyAnalysisSummary(
             ? "Flask"
             : key === "django"
               ? "Django"
-              : fw;
+              : key === "starlette"
+                ? "Starlette"
+                : fw;
       els.repoFrameworks.appendChild(pill);
     }
     els.repoFrameworks.hidden = fws.length === 0;
@@ -2201,7 +2203,9 @@ function renderOverview(data) {
             ? "Flask"
             : key === "django"
               ? "Django"
-              : fw;
+              : key === "starlette"
+                ? "Starlette"
+                : fw;
       els.overviewMethods.appendChild(fwPill);
     }
   }

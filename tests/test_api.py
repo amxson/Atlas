@@ -474,6 +474,22 @@ def test_django_fixture_html_report_and_framework_badge():
     assert "DRF" in doc
 
 
+def test_starlette_fixture_html_report_and_framework_badge():
+    from atlas.export import route_detail_to_html
+
+    st_dir = Path(__file__).parent / "fixtures" / "starlette_api"
+    svc = AnalysisService()
+    summary = svc.analyze_local_directory(st_dir)
+    assert summary.frameworks == ["starlette"]
+    item_route = next(
+        r for r in summary.routes if r.path == "/api/v1/items/{item_id:int}"
+    )
+    detail = svc.get_route_detail(summary.analysis_id, item_route.id)
+    doc = route_detail_to_html(detail, summary.repo)
+    assert "fw-starlette" in doc
+    assert "STARLETTE" in doc
+
+
 def test_repo_diagnostics_endpoint():
     app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
     client = TestClient(app)

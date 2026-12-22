@@ -49,3 +49,8 @@ jobs:
           atlas --dir tests/fixtures/django_tasks_api --diagnostics
           atlas --dir tests/fixtures/django_tasks_api --export-openapi --out /tmp/openapi.json
           atlas --dir tests/fixtures/django_tasks_api --export-site --out /tmp/docs.html
+
+      - name: Run Starlette fixture CLI smoke checks
+        run: |
+          atlas --dir tests/fixtures/starlette_api --overview
+          atlas --dir tests/fixtures/starlette_api --check-coverage 50

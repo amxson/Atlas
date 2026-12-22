@@ -260,6 +260,7 @@ def route_detail_to_html(
   .chip.fw-fastapi {{ background: #eefaf7; border-color: #99f6e4; color: #0f766e; }}
   .chip.fw-flask {{ background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }}
   .chip.fw-django {{ background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }}
+  .chip.fw-starlette {{ background: #f5f3ff; border-color: #ddd6fe; color: #5b21b6; }}
   .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 12px 14px; margin-bottom: 10px; }}
   .muted, .snippet-loc {{ color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 0.74rem; margin-top: 6px; }}
   pre.code, pre.mermaid {{ background: #1e1c1a; color: #f6f3ed; padding: 10px 12px; border-radius: 6px; overflow: auto; font-family: ui-monospace, Consolas, monospace; font-size: 0.76rem; margin: 6px 0 0; }}
@@ -412,6 +413,7 @@ def repo_to_html_bundle(
   .chip.fw-fastapi {{ background: #eefaf7; border-color: #99f6e4; color: #0f766e; }}
   .chip.fw-flask {{ background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }}
   .chip.fw-django {{ background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }}
+  .chip.fw-starlette {{ background: #f5f3ff; border-color: #ddd6fe; color: #5b21b6; }}
   .m-badge {{ font-family: ui-monospace, Consolas, monospace; font-size: 0.64rem; font-weight: 700; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--border); background: #f3f4f6; }}
   .m-GET {{ background: #eefaf7; border-color: #99f6e4; color: #115e59; }}
   .m-POST {{ background: #fff3ed; border-color: #fdba74; color: #9a3412; }}

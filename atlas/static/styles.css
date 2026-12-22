@@ -309,6 +309,12 @@ button:disabled {
   color: #065f46;
 }
 
+.fw-pill.fw-starlette {
+  background: #f5f3ff;
+  border-color: #ddd6fe;
+  color: #5b21b6;
+}
+
 .repo-meta a {
   font-family: var(--mono);
   font-weight: 700;
