@@ -574,6 +574,30 @@ def test_repo_files_and_file_content_endpoints():
     )
 
 
+def test_site_html_endpoint_and_cli_export_site(tmp_path):
+    from atlas.__main__ import main
+
+    app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
+    client = TestClient(app)
+    local = client.get("/api/local").json()
+    aid = local["analysis_id"]
+
+    res = client.get(f"/api/analyses/{aid}/site.html")
+    assert res.status_code == 200
+    assert "text/html" in res.headers["content-type"]
+    assert "attachment;" in res.headers.get("content-disposition", "")
+    assert "Atlas offline API documentation" in res.text
+    assert "/api/v1/books/{book_id}" in res.text
+    assert "https://" not in res.text and "http://" not in res.text
+
+    out_site = tmp_path / "docs.html"
+    main(["--dir", str(FIXTURE_DIR), "--export-site", "--out", str(out_site)])
+    assert out_site.exists()
+    content = out_site.read_text(encoding="utf-8")
+    assert "<!DOCTYPE html>" in content
+    assert "bookstore_api" in content
+
+
 def test_route_report_html_endpoint():
     app = create_app(AnalysisService(), local_dir=FIXTURE_DIR)
     client = TestClient(app)

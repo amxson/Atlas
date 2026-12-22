@@ -5,7 +5,16 @@ from __future__ import annotations
 import html
 import re
 
-from atlas.models import RepoMetadata, RouteDetail, RouteGraph, RouteSummary, SourceSnippet
+from atlas.models import (
+    AnalysisSummary,
+    RepoDiagnosticsResponse,
+    RepoMetadata,
+    RepoOverview,
+    RouteDetail,
+    RouteGraph,
+    RouteSummary,
+    SourceSnippet,
+)
 
 
 def _sanitize_mermaid_id(raw: str, idx: int) -> str:
@@ -282,5 +291,172 @@ def route_detail_to_html(
     {steps_html}
   </section>
 </main>
+</body>
+</html>"""
+
+
+def repo_to_html_bundle(
+    summary: AnalysisSummary,
+    details: list[RouteDetail],
+    overview: RepoOverview | None = None,
+    diagnostics: RepoDiagnosticsResponse | None = None,
+) -> str:
+    """Render a self-contained single-file offline HTML documentation site for a repo."""
+    esc = html.escape
+    repo_title = f"{summary.repo.owner}/{summary.repo.repo}"
+    fw_badges = "".join(
+        f'<span class="chip fw-{esc(fw.lower())}">{esc(fw.upper())}</span>'
+        for fw in summary.frameworks
+    )
+    resolved = overview.total_resolved_nodes if overview else 0
+    unresolved = overview.total_unresolved_nodes if overview else 0
+    total_nodes = resolved + unresolved
+    cov_pct = round((resolved / total_nodes) * 100) if total_nodes > 0 else 0
+    diag_text = (
+        f"{diagnostics.counts.get('error', 0)} err · "
+        f"{diagnostics.counts.get('warning', 0)} warn · "
+        f"{diagnostics.counts.get('info', 0)} info"
+        if diagnostics is not None
+        else "—"
+    )
+
+    nav_items: list[str] = []
+    sections: list[str] = []
+    for detail in details:
+        route = detail.route
+        anchor = f"route-{esc(route.id)}"
+        search_key = esc(f"{route.method} {route.path} {route.handler_name} {route.file}".lower())
+        nav_items.append(
+            f'<a class="nav-item" href="#{anchor}" data-search="{search_key}">'
+            f'<span class="m-badge m-{esc(route.method)}">{esc(route.method)}</span>'
+            f'<span class="nav-path">{esc(route.path)}</span></a>'
+        )
+
+        params_block = ""
+        if detail.params:
+            rows = "".join(
+                f"<tr><td><code>{esc(p.name)}</code></td>"
+                f"<td><code>{esc(p.annotation or 'Any')}</code></td>"
+                f"<td><span class=\"chip\">{esc(p.source.upper())}</span></td></tr>"
+                for p in detail.params
+            )
+            params_block = f"<h4>Parameters</h4><table><tbody>{rows}</tbody></table>"
+
+        errs_block = ""
+        if detail.errors:
+            items = "".join(
+                f"<li><code>{esc(e.status_code)}</code>"
+                f"{f' — {esc(e.detail)}' if e.detail else ''} "
+                f'<span class="muted">({esc(e.file)}:{e.line})</span></li>'
+                for e in detail.errors
+            )
+            errs_block = f"<h4>Raised Errors</h4><ul>{items}</ul>"
+
+        schemas_block = ""
+        if detail.schemas:
+            sc_items = "".join(
+                f"<li><strong>{esc(s.name)}</strong> "
+                f'<span class="chip">{esc(s.kind.upper())}</span> '
+                f'<span class="muted">{esc(s.file)}:{s.line}</span></li>'
+                for s in detail.schemas
+            )
+            schemas_block = f"<h4>Schemas</h4><ul>{sc_items}</ul>"
+
+        calls_list = [n for n in detail.graph.nodes if n.kind != "route"]
+        calls_block = ""
+        if calls_list:
+            c_items = "".join(
+                f'<li><span class="chip{" warn" if not n.resolved else ""}">'
+                f'{esc("UNRESOLVED" if not n.resolved else n.kind.upper())}</span> '
+                f"<code>{esc(n.label)}</code>"
+                f"{f' <span class=\"muted\">{esc(n.file)}:{n.line or 1}</span>' if n.file else ''}</li>"
+                for n in calls_list
+            )
+            calls_block = f"<h4>Dependencies &amp; Calls</h4><ul>{c_items}</ul>"
+
+        sections.append(
+            f'<article id="{anchor}" class="card" data-search="{search_key}">'
+            f'<div class="card-head">'
+            f'<span class="m-badge m-{esc(route.method)}">{esc(route.method)}</span>'
+            f'<h3>{esc(route.path)}</h3>'
+            f'<span class="chip fw-{esc(route.framework)}">{esc(route.framework.upper())}</span>'
+            f"</div>"
+            f'<div class="muted">{esc(route.handler_name)} · {esc(route.file)}:{route.decorator_line}</div>'
+            f"{f'<p>{esc(route.summary)}</p>' if route.summary else ''}"
+            f"{params_block}{errs_block}{schemas_block}{calls_block}"
+            f"</article>"
+        )
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Atlas Docs — {esc(repo_title)}</title>
+<style>
+  :root {{ --bg: #f8f5ef; --card: #fffdf9; --border: #d8cfc0; --text: #181615; --muted: #625b52; --accent: #c2410c; }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; line-height: 1.45; }}
+  .layout {{ display: grid; grid-template-columns: 280px 1fr; min-height: 100vh; }}
+  aside {{ position: sticky; top: 0; height: 100vh; overflow: auto; background: var(--card); border-right: 1px solid var(--border); padding: 14px; }}
+  aside h1 {{ margin: 0 0 6px; font-family: ui-monospace, Consolas, monospace; font-size: 0.95rem; }}
+  #filter {{ width: 100%; padding: 6px 8px; margin: 10px 0; border: 1px solid var(--border); border-radius: 5px; font-family: ui-monospace, Consolas, monospace; font-size: 0.78rem; }}
+  .nav-item {{ display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 4px; text-decoration: none; color: var(--text); font-family: ui-monospace, Consolas, monospace; font-size: 0.74rem; }}
+  .nav-item:hover {{ background: var(--bg); color: var(--accent); }}
+  .nav-path {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  main {{ padding: 24px 28px; max-width: 980px; }}
+  header {{ border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 18px; }}
+  .chips {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
+  .chip {{ font-family: ui-monospace, Consolas, monospace; font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); background: var(--card); }}
+  .chip.warn {{ background: #fef9ec; border-color: #fcd34d; color: #92400e; }}
+  .chip.fw-fastapi {{ background: #eefaf7; border-color: #99f6e4; color: #0f766e; }}
+  .chip.fw-flask {{ background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }}
+  .chip.fw-django {{ background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }}
+  .m-badge {{ font-family: ui-monospace, Consolas, monospace; font-size: 0.64rem; font-weight: 700; padding: 1px 5px; border-radius: 3px; border: 1px solid var(--border); background: #f3f4f6; }}
+  .m-GET {{ background: #eefaf7; border-color: #99f6e4; color: #115e59; }}
+  .m-POST {{ background: #fff3ed; border-color: #fdba74; color: #9a3412; }}
+  .m-PUT, .m-PATCH {{ background: #fef9ec; border-color: #fcd34d; color: #92400e; }}
+  .m-DELETE {{ background: #fef2f2; border-color: #fca5a5; color: #991b1b; }}
+  .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 14px 16px; margin-bottom: 12px; }}
+  .card-head {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }}
+  .card-head h3 {{ margin: 0; font-family: ui-monospace, Consolas, monospace; font-size: 0.96rem; }}
+  h4 {{ margin: 12px 0 6px; font-family: ui-monospace, Consolas, monospace; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }}
+  .muted {{ color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 0.73rem; margin-top: 4px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 0.78rem; }}
+  td {{ border-top: 1px solid var(--border); padding: 4px 6px 4px 0; }}
+  ul {{ margin: 0; padding-left: 18px; font-size: 0.8rem; }}
+  @media (max-width: 820px) {{ .layout {{ grid-template-columns: 1fr; }} aside {{ position: static; height: auto; }} }}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <h1>{esc(repo_title)}</h1>
+    <div class="muted">{summary.stats.routes_found} routes · {cov_pct}% resolved</div>
+    <input id="filter" type="search" placeholder="Filter routes…" aria-label="Filter routes" />
+    <nav id="nav">{''.join(nav_items)}</nav>
+  </aside>
+  <main>
+    <header>
+      <div class="muted">Atlas offline API documentation · @ {esc(summary.repo.ref)}</div>
+      <div class="chips">
+        {fw_badges}
+        <span class="chip">{summary.stats.files_parsed} files parsed</span>
+        <span class="chip">{len(summary.hooks)} hook(s)</span>
+        <span class="chip">Diagnostics: {esc(diag_text)}</span>
+      </div>
+    </header>
+    {''.join(sections)}
+  </main>
+</div>
+<script>
+const input = document.getElementById("filter");
+input.addEventListener("input", () => {{
+  const q = input.value.trim().toLowerCase();
+  for (const el of document.querySelectorAll("[data-search]")) {{
+    el.hidden = q.length > 0 && !el.dataset.search.includes(q);
+  }}
+}});
+</script>
 </body>
 </html>"""

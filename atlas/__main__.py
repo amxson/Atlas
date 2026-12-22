@@ -15,6 +15,7 @@ from atlas.app import create_app
 from atlas.diff import diff_analyses, format_diff_text
 from atlas.export import (
     graph_to_mermaid,
+    repo_to_html_bundle,
     route_detail_to_html,
     route_detail_to_markdown,
 )
@@ -139,6 +140,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print a static OpenAPI 3.1.0 JSON specification for --dir and exit.",
     )
     parser.add_argument(
+        "--export-site",
+        action="store_true",
+        help="Print a self-contained single-file HTML docs site for all routes in --dir and exit.",
+    )
+    parser.add_argument(
         "--diff",
         type=Path,
         default=None,
@@ -191,6 +197,7 @@ def main(argv: list[str] | None = None) -> None:
         or args.check_coverage is not None
         or args.diagnostics
         or args.export_openapi
+        or args.export_site
         or args.diff is not None
         or args.export_mermaid is not None
         or args.export_json is not None
@@ -309,6 +316,19 @@ def main(argv: list[str] | None = None) -> None:
         if args.export_openapi:
             spec = svc.get_openapi_spec(summary.analysis_id)
             _emit_output(json.dumps(spec, indent=2), args.out)
+            return
+
+        if args.export_site:
+            details = [
+                svc.get_route_detail(summary.analysis_id, r.id)
+                for r in summary.routes
+            ]
+            overview = svc.get_overview(summary.analysis_id)
+            diagnostics = svc.get_diagnostics(summary.analysis_id)
+            _emit_output(
+                repo_to_html_bundle(summary, details, overview, diagnostics),
+                args.out,
+            )
             return
 
         if args.diff is not None:

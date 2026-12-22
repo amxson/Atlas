@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from atlas import __version__
-from atlas.export import route_detail_to_html
+from atlas.export import repo_to_html_bundle, route_detail_to_html
 from atlas.github import AtlasError, RepoNotFoundError
 from atlas.models import (
     AnalysisSummary,
@@ -177,6 +177,30 @@ def create_app(
                 f'attachment; filename="{slug or "atlas"}_openapi.json"'
             )
         return JSONResponse(content=spec, headers=headers)
+
+    @app.get(
+        "/api/analyses/{analysis_id}/site.html",
+        response_class=HTMLResponse,
+    )
+    async def repo_docs_site(analysis_id: str) -> HTMLResponse:
+        cached = svc._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        details = [
+            svc.get_route_detail(analysis_id, r.id) for r in cached.summary.routes
+        ]
+        overview = svc.get_overview(analysis_id)
+        diagnostics = svc.get_diagnostics(analysis_id)
+        html_doc = repo_to_html_bundle(cached.summary, details, overview, diagnostics)
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", cached.summary.repo.repo).strip("_") or "atlas"
+        return HTMLResponse(
+            content=html_doc,
+            headers={
+                "Content-Disposition": f'attachment; filename="{slug}_docs.html"'
+            },
+        )
 
     @app.get(
         "/api/analyses/{analysis_id}/files",
