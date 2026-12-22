@@ -216,3 +216,114 @@ export function nextRouteId(routes, currentId, delta) {
   const targetIdx = Math.max(0, Math.min(routes.length - 1, idx + delta));
   return routes[targetIdx].id;
 }
+
+function scorePaletteText(primary, secondary, q) {
+  if (!q) {
+    return 1;
+  }
+  const p = String(primary || "").toLowerCase();
+  const s = String(secondary || "").toLowerCase();
+  if (p === q) return 100;
+  if (p.startsWith(q)) return 80;
+  const parts = p.split(/[\/._\-\s]+/).filter(Boolean);
+  if (parts.some((part) => part.startsWith(q))) return 65;
+  if (p.includes(q)) return 50;
+  if (s.includes(q)) return 25;
+  return 0;
+}
+
+/**
+ * Search and rank routes, files, schemas, and actions for the command palette.
+ * @param {{ routes?: Array<object>, files?: Array<object>, schemas?: Array<object>, actions?: Array<object> }} sources
+ * @param {string} query
+ * @param {number} [limit=20]
+ * @returns {Array<{ kind: string, id: string, label: string, sublabel: string, badge: string, payload: object, score: number }>}
+ */
+export function searchCommandPaletteItems(sources, query = "", limit = 20) {
+  const { routes = [], files = [], schemas = [], actions = [] } = sources || {};
+  const q = String(query || "").trim().toLowerCase();
+  const maxItems = Math.max(1, Number(limit) || 20);
+  const results = [];
+
+  for (const a of Array.isArray(actions) ? actions : []) {
+    const label = String(a?.label || "");
+    const sublabel = String(a?.description || "");
+    const base = scorePaletteText(label, sublabel, q);
+    if (base <= 0) continue;
+    results.push({
+      kind: "action",
+      id: `action:${a.id || label}`,
+      label,
+      sublabel,
+      badge: a.shortcut || "CMD",
+      payload: a,
+      score: base + (q ? 12 : 3),
+    });
+  }
+
+  for (const r of Array.isArray(routes) ? routes : []) {
+    const method = String(r?.method || "GET").toUpperCase();
+    const path = String(r?.path || "");
+    const label = `${method} ${path}`.trim();
+    const sublabel = String(r?.handler_name || r?.file || "");
+    const extra = [r?.file, r?.summary, method].filter(Boolean).join(" ");
+    const base = Math.max(
+      scorePaletteText(path, `${sublabel} ${extra}`, q),
+      scorePaletteText(label, `${sublabel} ${extra}`, q),
+      scorePaletteText(r?.handler_name || "", extra, q)
+    );
+    if (base <= 0) continue;
+    results.push({
+      kind: "route",
+      id: `route:${r.id || label}`,
+      label,
+      sublabel,
+      badge: method,
+      payload: r,
+      score: base + (q ? 18 : 2),
+    });
+  }
+
+  for (const f of Array.isArray(files) ? files : []) {
+    const path = String(f?.path || "");
+    if (!path) continue;
+    const rc = Number(f?.route_count || 0);
+    const lc = Number(f?.line_count || 0);
+    const sublabel = `${lc} ln${rc > 0 ? ` · ${rc} route${rc === 1 ? "" : "s"}` : ""}`;
+    const base = scorePaletteText(path, "", q);
+    if (base <= 0) continue;
+    results.push({
+      kind: "file",
+      id: `file:${path}`,
+      label: path,
+      sublabel,
+      badge: "FILE",
+      payload: f,
+      score: base + (q ? 1 : 1),
+    });
+  }
+
+  for (const s of Array.isArray(schemas) ? schemas : []) {
+    const name = String(s?.name || "");
+    if (!name) continue;
+    const sublabel = s?.file ? `${s.file}:${s.line || 1}` : String(s?.kind || "");
+    const base = scorePaletteText(name, `${sublabel} ${s?.qualname || ""}`, q);
+    if (base <= 0) continue;
+    results.push({
+      kind: "schema",
+      id: `schema:${s.qualname || name}`,
+      label: name,
+      sublabel,
+      badge: "SCHEMA",
+      payload: s,
+      score: base,
+    });
+  }
+
+  results.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.label.localeCompare(b.label);
+  });
+
+  return results.slice(0, maxItems);
+}

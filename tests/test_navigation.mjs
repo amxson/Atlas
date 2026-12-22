@@ -10,6 +10,7 @@ import {
   nextRouteId,
   parseHashState,
   recordRecentRepo,
+  searchCommandPaletteItems,
 } from "../atlas/static/navigation.js";
 
 const SAMPLE_STEPS = [
@@ -172,4 +173,41 @@ test("nextRouteId steps forward, backward, clamps bounds, and handles empty list
   assert.equal(nextRouteId(routes, "r1", -1), "r1");
   assert.equal(nextRouteId(routes, null, 1), "r1");
   assert.equal(nextRouteId(routes, null, -1), "r3");
+});
+
+test("searchCommandPaletteItems ranks matches across kinds and caps at 20", () => {
+  const routes = Array.from({ length: 12 }, (_, i) => ({
+    id: `r${i}`,
+    method: i % 2 === 0 ? "GET" : "POST",
+    path: i === 0 ? "/api/v1/books" : `/api/v1/item-${i}`,
+    handler_name: i === 0 ? "list_books" : `handle_${i}`,
+    file: "app/routes.py",
+  }));
+  const files = Array.from({ length: 12 }, (_, i) => ({
+    path: i === 0 ? "app/books.py" : `app/mod_${i}.py`,
+    line_count: 20 + i,
+    route_count: i === 0 ? 2 : 0,
+  }));
+  const schemas = [
+    { name: "BookCreate", qualname: "schemas.BookCreate", file: "app/schemas.py", line: 10 },
+    { name: "OrderOut", qualname: "schemas.OrderOut", file: "app/schemas.py", line: 30 },
+  ];
+  const actions = [
+    { id: "overview", label: "Open Repository Overview", description: "Methods and coverage", shortcut: "o" },
+    { id: "theme", label: "Toggle Dark Theme", description: "Switch appearance", shortcut: "t" },
+  ];
+
+  const allDefault = searchCommandPaletteItems({ routes, files, schemas, actions }, "");
+  assert.equal(allDefault.length, 20);
+  assert.equal(allDefault[0].kind, "action");
+
+  const bookHits = searchCommandPaletteItems({ routes, files, schemas, actions }, "book");
+  assert.ok(bookHits.length >= 3);
+  assert.equal(bookHits[0].kind, "route");
+  assert.equal(bookHits[0].payload.id, "r0");
+  assert.ok(bookHits.some((item) => item.kind === "file" && item.label === "app/books.py"));
+  assert.ok(bookHits.some((item) => item.kind === "schema" && item.label === "BookCreate"));
+
+  const none = searchCommandPaletteItems({ routes, files, schemas, actions }, "zzz_missing");
+  assert.equal(none.length, 0);
 });
