@@ -53,4 +53,7 @@ jobs:
       - name: Run Starlette fixture CLI smoke checks
         run: |
           atlas --dir tests/fixtures/starlette_api --overview
+          atlas --dir tests/fixtures/starlette_api --overview-json --out /tmp/starlette_overview.json
+          atlas --dir tests/fixtures/starlette_api --diagnostics-json --out /tmp/starlette_diag.json
+          atlas --dir tests/fixtures/starlette_api --export-dot "/api/v1/items" --out /tmp/starlette.dot
           atlas --dir tests/fixtures/starlette_api --check-coverage 50
