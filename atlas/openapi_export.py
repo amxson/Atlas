@@ -202,17 +202,24 @@ def build_openapi_spec(
                         body_required.append(p.name)
 
         # Ensure every template `{param}` in the path exists in parameters.
+        converter_types: dict[str, str] = {}
+        for cname, pname in re.findall(r"<([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)>", route.path):
+            converter_types[pname] = cname.lower()
+        for pname, cname in re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)\}", route.path):
+            converter_types[pname] = cname.lower()
+
         existing_path_params = {
             p["name"] for p in parameters if p.get("in") == "path"
         }
         for pname in re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", oa_path):
             if pname not in existing_path_params:
+                inferred = _SIMPLE_TYPE_MAP.get(converter_types.get(pname, ""))
                 parameters.append(
                     {
                         "name": pname,
                         "in": "path",
                         "required": True,
-                        "schema": {"type": "string"},
+                        "schema": dict(inferred) if inferred else {"type": "string"},
                     }
                 )
 

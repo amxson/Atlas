@@ -1,4 +1,4 @@
-"""Unit tests for static OpenAPI 3.1.0 export across FastAPI, Flask, and Django."""
+"""Unit tests for static OpenAPI 3.1.0 export across FastAPI, Flask, Django, and Starlette."""
 
 from pathlib import Path
 
@@ -37,3 +37,16 @@ def test_openapi_export_fastapi_flask_django_fixtures():
     assert "/api/v1/tasks/{pk}/" in dj_spec["paths"]
     assert "TaskSerializer" in dj_spec["components"]["schemas"]
     assert "404" in dj_spec["paths"]["/api/v1/tasks/{pk}/"]["get"]["responses"]
+
+    st_spec = _spec_for_fixture("starlette_api")
+    assert st_spec["openapi"] == "3.1.0"
+    assert "/api/v1/items/{item_id}" in st_spec["paths"]
+    item_get = st_spec["paths"]["/api/v1/items/{item_id}"]["get"]
+    params = item_get.get("parameters", [])
+    assert any(
+        p["name"] == "item_id"
+        and p["in"] == "path"
+        and p.get("schema", {}).get("type") == "integer"
+        for p in params
+    )
+    assert "404" in item_get["responses"]

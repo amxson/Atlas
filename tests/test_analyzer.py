@@ -1766,6 +1766,40 @@ def test_discovers_starlette_routes_mount_websocket_and_hooks():
     assert any(e.status_code == "404" and e.detail == "Item missing" for e in errors)
 
 
+def test_discovers_mixed_fastapi_and_starlette_frameworks():
+    files = {
+        "legacy.py": """
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+async def ping(request):
+    return JSONResponse({"ok": True})
+
+routes = [Route("/legacy/ping", endpoint=ping, methods=["GET"])]
+""",
+        "main.py": """
+from fastapi import FastAPI
+from starlette.applications import Starlette
+from legacy import routes as legacy_routes
+
+api = FastAPI()
+legacy = Starlette(routes=legacy_routes)
+
+@api.get("/v2/health")
+def health():
+    return {"status": "ok"}
+""",
+    }
+    analyzer = RepositoryAnalyzer(files, _github_meta())
+    summary = analyzer.build_summary("mixed-fa-st")
+
+    assert "fastapi" in summary.frameworks
+    assert "starlette" in summary.frameworks
+    by_pair = {(r.method, r.path): r for r in summary.routes}
+    assert ("GET", "/v2/health") in by_pair
+    assert ("GET", "/legacy/ping") in by_pair
+
+
 
 
 
