@@ -779,6 +779,7 @@ function renderRoutesList() {
     const pathSpan = document.createElement("span");
     pathSpan.className = "route-path-text";
     pathSpan.textContent = route.path;
+    pathSpan.title = route.path;
     top.appendChild(badge);
     top.appendChild(pathSpan);
     if (route.deprecated) {

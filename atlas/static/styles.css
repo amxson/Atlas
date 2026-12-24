@@ -756,12 +756,15 @@ button:disabled {
 }
 
 .route-path-text {
+  flex: 1 1 auto;
   font-family: var(--mono);
   font-size: 0.79rem;
   font-weight: 600;
   color: var(--text);
   min-width: 0;
-  overflow-wrap: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .route-item-btn.is-deprecated .route-path-text {
@@ -2669,6 +2672,17 @@ kbd {
 [data-theme="dark"] .filter-wrap input,
 [data-theme="dark"] .schema-card {
   background: var(--bg);
+}
+
+[data-theme="dark"] .btn-primary {
+  background: var(--accent);
+  color: #fffaf5;
+  border-color: var(--accent);
+}
+
+[data-theme="dark"] .btn-primary:hover:not(:disabled) {
+  background: #d45926;
+  border-color: #d45926;
 }
 
 [data-theme="dark"] .panel-header,
