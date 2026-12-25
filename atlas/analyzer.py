@@ -6,6 +6,7 @@ import ast
 import builtins
 from collections import deque
 from dataclasses import dataclass, field
+import gc
 import hashlib
 from pathlib import Path
 import re
@@ -159,6 +160,8 @@ class IncludeRouterCall:
     scope_var_types: dict[str, str] = field(default_factory=dict)
     tags: list[str] = field(default_factory=list)
     dependencies: list[tuple[str, ast.expr, int]] = field(default_factory=list)
+    scope_imports: dict[str, str] = field(default_factory=dict)
+    in_function: bool = False
 
 
 @dataclass
@@ -179,6 +182,7 @@ class RouteDecoratorHit:
     deprecated: bool = False
     framework: str = "fastapi"
     path_expr: ast.expr | None = None
+    known_target: bool = True
 
 
 @dataclass
@@ -209,6 +213,7 @@ class ModuleIndex:
     lines: list[str]
     tree: ast.Module
     imports: dict[str, str] = field(default_factory=dict)
+    star_imports: list[str] = field(default_factory=list)
     string_consts: dict[str, str] = field(default_factory=dict)
     instance_types: dict[str, str] = field(default_factory=dict)
     annotated_aliases: dict[str, ast.expr] = field(default_factory=dict)
@@ -222,6 +227,9 @@ class ModuleIndex:
     include_calls: list[IncludeRouterCall] = field(default_factory=list)
     api_route_calls: list[PendingApiRouteCall] = field(default_factory=list)
     route_hits: list[RouteDecoratorHit] = field(default_factory=list)
+    # `router = UserAPIRouter(...)` style assignments, resolved once every class is indexed.
+    custom_router_assigns: list[tuple[str, ast.Call, int]] = field(default_factory=list)
+    before_request_hooks: list[tuple[str, str, FunctionRecord]] = field(default_factory=list)
 
 
 @dataclass
@@ -236,6 +244,15 @@ def _short_id(raw: str) -> str:
 
 
 _DRF_GENERIC_VIEW_ACTIONS: dict[str, list[tuple[str, str]]] = {
+    # Django's own generic views answer these verbs without defining them in the repo.
+    "TemplateView": [("GET", "get")],
+    "RedirectView": [("GET", "get")],
+    "ListView": [("GET", "get")],
+    "DetailView": [("GET", "get")],
+    "FormView": [("GET", "get"), ("POST", "post")],
+    "CreateView": [("GET", "get"), ("POST", "post")],
+    "UpdateView": [("GET", "get"), ("POST", "post")],
+    "DeleteView": [("GET", "get"), ("POST", "post")],
     "ListAPIView": [("GET", "list")],
     "CreateAPIView": [("POST", "create")],
     "RetrieveAPIView": [("GET", "retrieve")],
@@ -257,28 +274,34 @@ _DRF_GENERIC_VIEW_ACTIONS: dict[str, list[tuple[str, str]]] = {
 }
 
 
-def _django_route_to_display_path(raw_pattern: str, is_regex: bool = False) -> str:
-    cleaned = raw_pattern or ""
-    if is_regex:
-        cleaned = cleaned.lstrip("^").rstrip("$")
-        if cleaned.endswith("/?"):
-            cleaned = cleaned[:-2]
-    cleaned = cleaned.strip("/")
-    return f"/{cleaned}/" if cleaned else "/"
+# Actions that DRF viewset bases and mixins provide when the repo does not override them.
+_DRF_INHERITED_ACTIONS: dict[str, tuple[str, ...]] = {
+    "ModelViewSet": (
+        "list",
+        "create",
+        "retrieve",
+        "update",
+        "partial_update",
+        "destroy",
+    ),
+    "ReadOnlyModelViewSet": ("list", "retrieve"),
+    "ListModelMixin": ("list",),
+    "CreateModelMixin": ("create",),
+    "RetrieveModelMixin": ("retrieve",),
+    "UpdateModelMixin": ("update", "partial_update"),
+    "DestroyModelMixin": ("destroy",),
+}
 
 
-def _join_django_paths(prefixes: Iterable[str], local_path: str) -> str:
-    segs: list[str] = []
-    for p in [*prefixes, local_path]:
-        if not p:
-            continue
-        for seg in p.split("/"):
-            if seg:
-                segs.append(seg)
-    if not segs:
-        return "/"
-    trailing = local_path.endswith("/") or (local_path == "/" and any(p.endswith("/") for p in prefixes))
-    return "/" + "/".join(segs) + ("/" if trailing else "")
+def _clean_django_pattern(raw_pattern: str, is_regex: bool) -> str:
+    """Drop regex anchors so patterns can be joined the way Django concatenates them."""
+    if not is_regex:
+        return raw_pattern
+    cleaned = raw_pattern.removeprefix("^")
+    cleaned = cleaned.removesuffix("\\Z").removesuffix("$")
+    if cleaned.endswith("/?"):
+        cleaned = cleaned[:-1]
+    return re.sub(r"\\([./-])", r"\1", cleaned)
 
 
 def _extract_django_fbv_methods(fn: FunctionRecord, mod: ModuleIndex) -> list[str]:
@@ -327,40 +350,68 @@ _DRF_VIEWSET_ACTIONS = (
 def _extract_drf_router_registrations(
     mod: ModuleIndex,
 ) -> dict[str, list[tuple[str, ast.expr, int]]]:
-    router_vars: set[str] = set()
     regs: dict[str, list[tuple[str, ast.expr, int]]] = {}
-    for stmt in mod.tree.body:
+    statements = list(_iter_body_statements(mod.tree.body))
+    for stmt in statements:
         if (
             isinstance(stmt, ast.Assign)
             and len(stmt.targets) == 1
             and isinstance(stmt.targets[0], ast.Name)
             and isinstance(stmt.value, ast.Call)
         ):
+            # Covers DefaultRouter, SimpleRouter and project subclasses of them.
             dotted = _dotted_name(stmt.value.func)
-            if dotted and dotted.rsplit(".", 1)[-1] in (
-                "DefaultRouter",
-                "SimpleRouter",
-            ):
-                router_vars.add(stmt.targets[0].id)
-    if not router_vars:
-        return regs
-    for stmt in mod.tree.body:
-        if (
+            if dotted and dotted.endswith("Router") and not dotted.endswith("APIRouter"):
+                regs.setdefault(stmt.targets[0].id, [])
+    for stmt in statements:
+        if not (
             isinstance(stmt, ast.Expr)
             and isinstance(stmt.value, ast.Call)
             and isinstance(stmt.value.func, ast.Attribute)
             and stmt.value.func.attr == "register"
             and isinstance(stmt.value.func.value, ast.Name)
-            and stmt.value.func.value.id in router_vars
-            and len(stmt.value.args) >= 2
+            and stmt.value.func.value.id in regs
         ):
-            prefix = _eval_str_expr(stmt.value.args[0], mod.string_consts)
-            if prefix is None:
-                continue
-            regs.setdefault(stmt.value.func.value.id, []).append(
-                (prefix, stmt.value.args[1], stmt.lineno)
-            )
+            continue
+        call = stmt.value
+        kwargs = {kw.arg: kw.value for kw in call.keywords}
+        prefix_expr = call.args[0] if call.args else kwargs.get("prefix")
+        viewset_expr = call.args[1] if len(call.args) > 1 else kwargs.get("viewset")
+        if prefix_expr is None or viewset_expr is None:
+            continue
+        prefix = _eval_str_expr(prefix_expr, mod.string_consts)
+        if prefix is not None:
+            regs[call.func.value.id].append((prefix, viewset_expr, stmt.lineno))
     return regs
+
+
+def _collect_url_lists(mod: ModuleIndex) -> dict[str, list[ast.expr]]:
+    """Map each module-level list variable to the expressions that make it up."""
+    lists: dict[str, list[ast.expr]] = {}
+    for stmt in _iter_body_statements(mod.tree.body):
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target, value = stmt.targets[0], stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            target, value = stmt.target, stmt.value
+        elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.op, ast.Add):
+            target, value = stmt.target, stmt.value
+        elif (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Call)
+            and isinstance(stmt.value.func, ast.Attribute)
+            and stmt.value.func.attr in ("append", "extend")
+            and stmt.value.args
+        ):
+            target, value = stmt.value.func.value, stmt.value.args[0]
+            if stmt.value.func.attr == "append":
+                value = ast.List(elts=[value])
+        else:
+            continue
+        if isinstance(target, ast.Name) and isinstance(
+            value, (ast.List, ast.Tuple, ast.BinOp, ast.Call, ast.Attribute, ast.Name)
+        ):
+            lists.setdefault(target.id, []).append(value)
+    return lists
 
 
 def _extract_drf_action_decorator(
@@ -394,6 +445,11 @@ def _extract_drf_action_decorator(
     return None
 
 
+_GUARD_DECORATOR_RE = re.compile(
+    r"(auth|login|jwt|token|permission|admin|role|scope|api_?key|require[sd]?_user|protected)",
+    re.IGNORECASE,
+)
+
 _DJANGO_AUTH_DECORATORS = {
     "login_required",
     "permission_required",
@@ -412,47 +468,13 @@ _DJANGO_RAISED_ERRORS = {
 }
 
 
-def _extract_django_urlpatterns_items(mod: ModuleIndex) -> list[ast.expr]:
-    items: list[ast.expr] = []
-    for stmt in mod.tree.body:
-        if (
-            isinstance(stmt, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "urlpatterns" for t in stmt.targets)
-            and isinstance(stmt.value, (ast.List, ast.Tuple))
-        ):
-            items.extend(stmt.value.elts)
-        elif (
-            isinstance(stmt, ast.AnnAssign)
-            and isinstance(stmt.target, ast.Name)
-            and stmt.target.id == "urlpatterns"
-            and isinstance(stmt.value, (ast.List, ast.Tuple))
-        ):
-            items.extend(stmt.value.elts)
-        elif (
-            isinstance(stmt, ast.AugAssign)
-            and isinstance(stmt.target, ast.Name)
-            and stmt.target.id == "urlpatterns"
-            and isinstance(stmt.op, ast.Add)
-            and isinstance(stmt.value, (ast.List, ast.Tuple))
-        ):
-            items.extend(stmt.value.elts)
-    return items
-
-
-def _normalize_path(path: str) -> str:
-    cleaned = "/" + "/".join(part for part in path.split("/") if part)
-    return cleaned or "/"
-
-
 def join_paths(parts: Iterable[str]) -> str:
-    segments: list[str] = []
+    """Join prefixes and a local path, keeping a trailing slash when the route declares one."""
+    joined = ""
     for part in parts:
-        if not part:
-            continue
-        for seg in part.split("/"):
-            if seg:
-                segments.append(seg)
-    return "/" + "/".join(segments) if segments else "/"
+        if part:
+            joined = joined.rstrip("/") + "/" + part.lstrip("/")
+    return re.sub(r"/{2,}", "/", joined) or "/"
 
 
 def _dotted_name(expr: ast.expr) -> str | None:
@@ -669,6 +691,56 @@ def _resolve_relative_import(
     return ".".join(p for p in base_parts if p)
 
 
+_BARE_EXCEPT_TUPLE_RE = re.compile(
+    r"^(\s*except\*?\s+)([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)+)\s*:", re.MULTILINE
+)
+
+
+_LAZY_IMPORT_RE = re.compile(r"^(\s*)lazy\s+((?:from|import)\s)", re.MULTILINE)
+
+
+def _parse_source(source: str, filename: str) -> ast.Module:
+    """Parse a file, accepting newer syntax than this interpreter has.
+
+    Covers `except A, B:` (Python 3.14) and `lazy import` (3.15), without moving any line.
+    """
+    try:
+        return ast.parse(source, filename=filename)
+    except SyntaxError:
+        rewritten = _BARE_EXCEPT_TUPLE_RE.sub(r"\1(\2):", source)
+        rewritten = _LAZY_IMPORT_RE.sub(r"\1\2", rewritten)
+        if rewritten == source:
+            raise
+        return ast.parse(rewritten, filename=filename)
+
+
+def _collect_scope_imports(
+    body: list[ast.stmt], module: str, file: str
+) -> dict[str, str]:
+    """Imports made inside a function body, e.g. blueprints imported in `create_app`."""
+    imports: dict[str, str] = {}
+    for stmt in _iter_body_statements(body):
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            _add_import(stmt, module, file, imports)
+    return imports
+
+
+def _add_import(
+    stmt: ast.Import | ast.ImportFrom, module: str, file: str, imports: dict[str, str]
+) -> None:
+    if isinstance(stmt, ast.Import):
+        for alias in stmt.names:
+            local = alias.asname or alias.name.split(".")[0]
+            imports[local] = alias.name if alias.asname else local
+        return
+    base = _resolve_relative_import(module, file, stmt.level, stmt.module)
+    for alias in stmt.names:
+        if alias.name != "*":
+            imports[alias.asname or alias.name] = (
+                f"{base}.{alias.name}" if base else alias.name
+            )
+
+
 def _iter_body_statements(body: list[ast.stmt]) -> Iterable[ast.stmt]:
     """Yield statements in source order, skipping nested def/class bodies."""
     for stmt in body:
@@ -756,7 +828,17 @@ class RepositoryAnalyzer:
         self.hooks: list[AppHook] = []
         self._seen_hooks: set[tuple[str, str, str, int]] = set()
 
-        self._index_repository()
+        # Parsing allocates millions of long-lived AST nodes; pausing the collector avoids
+        # rescanning them and makes large repositories several times faster to index.
+        gc_was_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            self._index_repository()
+        finally:
+            if gc_was_enabled:
+                gc.enable()
+        self._expand_star_imports()
+        self._top_level_names = {name.split(".")[0] for name in self.modules_by_name}
         self._index_schemas()
         self._discover_routes()
 
@@ -828,11 +910,11 @@ class RepositoryAnalyzer:
         for rel_path, candidate_names in file_candidates:
             source = self.files[rel_path]
             try:
-                tree = ast.parse(source, filename=rel_path)
-            except SyntaxError as exc:
+                tree = _parse_source(source, rel_path)
+            except (SyntaxError, ValueError, RecursionError) as exc:
                 self.files_skipped += 1
                 self.warnings.append(
-                    f"Skipped {rel_path}: syntax error at line {exc.lineno or 1}"
+                    f"Skipped {rel_path}: syntax error at line {getattr(exc, 'lineno', None) or 1}"
                 )
                 continue
 
@@ -850,6 +932,54 @@ class RepositoryAnalyzer:
                 self.modules_by_name.setdefault(mod_name, mod)
 
             self._populate_module(mod)
+
+    def _expand_star_imports(self) -> None:
+        """Bind the public names of repo modules pulled in with `from x import *`."""
+        starred = [m for m in self.modules_by_file.values() if m.star_imports]
+        for _ in range(4):  # star imports are often chained through package __init__ files
+            added = False
+            for mod in starred:
+                for base in mod.star_imports:
+                    source = self.modules_by_name.get(base)
+                    if source is None or source is mod:
+                        continue
+                    for name in {
+                        *source.functions,
+                        *source.classes,
+                        *source.router_vars,
+                        *source.fastapi_vars,
+                        *source.string_consts,
+                        *source.annotated_aliases,
+                        *source.instance_types,
+                        *source.imports,
+                    }:
+                        if not name.startswith("_") and name not in mod.imports:
+                            mod.imports[name] = f"{base}.{name}"
+                            added = True
+            if not added:
+                return
+
+    def _instance_factory(
+        self, mod: ModuleIndex, dotted: str
+    ) -> tuple[ModuleIndex, str] | None:
+        """What built a module-level object, e.g. `require_user = Authenticator(...)`."""
+        owner, name = mod, dotted
+        if "." in dotted:
+            owner_ref, name = dotted.rsplit(".", 1)
+            owner = self._module_from_ref(mod, owner_ref) or mod
+        elif name in mod.imports and "." in mod.imports[name]:
+            target = self._follow_reexport(mod.imports[name])
+            owner_ref, name = target.rsplit(".", 1)
+            owner = self.modules_by_name.get(owner_ref, mod)
+        type_ref = owner.instance_types.get(name)
+        return (owner, type_ref) if type_ref and type_ref != name else None
+
+    def _instance_class(self, mod: ModuleIndex, dotted: str) -> ClassRecord | None:
+        factory = self._instance_factory(mod, dotted)
+        if factory is None:
+            return None
+        sym, _ = self._resolve_dotted_in_module(*factory)
+        return sym if isinstance(sym, ClassRecord) else None
 
     def _classify_schema_kind(
         self, cls: ClassRecord, seen: set[str] | None = None
@@ -1042,21 +1172,14 @@ class RepositoryAnalyzer:
 
     def _populate_module(self, mod: ModuleIndex) -> None:
         for stmt in mod.tree.body:
-            if isinstance(stmt, ast.Import):
-                for alias in stmt.names:
-                    local = alias.asname or alias.name.split(".")[0]
-                    target = alias.name if alias.asname else alias.name.split(".")[0]
-                    mod.imports[local] = target
-            elif isinstance(stmt, ast.ImportFrom):
-                base = _resolve_relative_import(
-                    mod.module, mod.file, stmt.level, stmt.module
-                )
-                for alias in stmt.names:
-                    if alias.name == "*":
-                        continue
-                    local = alias.asname or alias.name
-                    target = f"{base}.{alias.name}" if base else alias.name
-                    mod.imports[local] = target
+            if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                _add_import(stmt, mod.module, mod.file, mod.imports)
+                if isinstance(stmt, ast.ImportFrom) and stmt.names[0].name == "*":
+                    mod.star_imports.append(
+                        _resolve_relative_import(
+                            mod.module, mod.file, stmt.level, stmt.module
+                        )
+                    )
             elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
                 target = stmt.targets[0]
                 if isinstance(target, ast.Name):
@@ -1170,6 +1293,10 @@ class RepositoryAnalyzer:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 fn = mod.functions[stmt.name]
                 self._collect_route_decorators(mod, stmt, fn)
+            elif isinstance(stmt, ast.ClassDef):
+                # Class-based controllers decorate methods with `@router.get(...)`.
+                for method in mod.classes[stmt.name].methods.values():
+                    self._collect_route_decorators(mod, method.node, method)
         for stmt in _iter_body_statements(mod.tree.body):
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
                 self._check_include_router_call(mod, stmt.value)
@@ -1196,6 +1323,8 @@ class RepositoryAnalyzer:
         """Scan factory functions (e.g. create_app) for FastAPI/APIRouter defs, includes, and nested routes."""
         scope_var_types: dict[str, str] = {}
         local_funcs: dict[str, FunctionRecord] = {}
+        scope_imports = _collect_scope_imports(fn_node.body, mod.module, mod.file)
+        first_include = len(mod.include_calls)
         for stmt in fn_node.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 ret_ann = (
@@ -1241,6 +1370,9 @@ class RepositoryAnalyzer:
                 self._check_mount_call(mod, stmt.value, scope_var_types)
                 self._check_add_api_route_call(mod, stmt.value, local_funcs)
                 self._check_app_hook_call(mod, stmt.value)
+        for inc in mod.include_calls[first_include:]:
+            inc.scope_imports = scope_imports
+            inc.in_function = True
 
     def _is_annotated_expr(self, expr: ast.expr, mod: ModuleIndex) -> bool:
         if not isinstance(expr, ast.Subscript):
@@ -1297,36 +1429,6 @@ class RepositoryAnalyzer:
             if "django" in imp or "rest_framework" in imp or imp.endswith(leaf):
                 return leaf
             return None
-        return None
-
-    def _resolve_django_module_ref(self, ref: str) -> ModuleIndex | None:
-        if ref in self.modules_by_name:
-            return self.modules_by_name[ref]
-        if ref.endswith(".urlpatterns"):
-            trimmed = ref[: -len(".urlpatterns")]
-            if trimmed in self.modules_by_name:
-                return self.modules_by_name[trimmed]
-        return None
-
-    def _resolve_django_include_target(
-        self, mod: ModuleIndex, call: ast.Call
-    ) -> ModuleIndex | None:
-        if not call.args:
-            return None
-        arg = call.args[0]
-        if isinstance(arg, ast.Tuple) and arg.elts:
-            arg = arg.elts[0]
-        mod_str = _eval_str_expr(arg, mod.string_consts)
-        if mod_str:
-            return self._resolve_django_module_ref(mod_str)
-        dotted = _dotted_name(arg)
-        if dotted:
-            root = dotted.split(".")[0]
-            if root in mod.imports:
-                imp = mod.imports[root]
-                suffix = dotted[len(root) :]
-                return self._resolve_django_module_ref(imp + suffix)
-            return self._resolve_django_module_ref(dotted)
         return None
 
     def _extract_django_dependencies(
@@ -1514,7 +1616,7 @@ class RepositoryAnalyzer:
             raw_path = _eval_str_expr(item.args[0], list_mod.string_consts)
             if raw_path is None:
                 continue
-            local_path = _normalize_path(raw_path)
+            local_path = join_paths([raw_path])
 
             if kind == "Mount":
                 sub_routes: ast.expr | None = None
@@ -1658,7 +1760,7 @@ class RepositoryAnalyzer:
                     sym, _reason = self._resolve_dotted_in_module(mod, ep_dotted)
                     if not isinstance(sym, FunctionRecord):
                         continue
-                    local_path = _normalize_path(raw_path)
+                    local_path = join_paths([raw_path])
                     if attr == "add_websocket_route":
                         methods = ["WS"]
                     else:
@@ -1689,8 +1791,8 @@ class RepositoryAnalyzer:
                         for kw in call.keywords:
                             if kw.arg == "routes":
                                 next_prefixes = (
-                                    [_normalize_path(raw_path)]
-                                    if _normalize_path(raw_path) != "/"
+                                    [join_paths([raw_path])]
+                                    if join_paths([raw_path]) != "/"
                                     else []
                                 )
                                 self._walk_starlette_routes(
@@ -1733,7 +1835,7 @@ class RepositoryAnalyzer:
         url_line: int,
         handler_name: str | None = None,
     ) -> None:
-        full_path = _join_django_paths(prefixes, local_path)
+        full_path = "/" + "".join([*prefixes, local_path]).lstrip("/")
         rid = _short_id(f"{method}:{full_path}:{url_file}:{url_line}:{sym.qualname}")
         if rid in seen_route_ids:
             return
@@ -1748,7 +1850,7 @@ class RepositoryAnalyzer:
             id=rid,
             method=method,
             path=full_path,
-            local_path=local_path,
+            local_path="/" + local_path.lstrip("/"),
             handler_name=handler_name or sym.name,
             file=sym.file,
             line=sym.line,
@@ -1758,40 +1860,69 @@ class RepositoryAnalyzer:
             is_async=isinstance(sym.node, ast.AsyncFunctionDef),
             framework="django",
             github_url=self.github_line_url(url_file, url_line),
-            prefix_chain=[p for p in prefixes if p],
+            prefix_chain=["/" + p.lstrip("/") for p in prefixes if p],
         )
         deps = self._extract_django_dependencies(sym)
         entry = RouteEntry(summary=summary, handler=sym, dependencies=deps)
         self.routes.append(entry)
         self.routes_by_id[rid] = entry
 
-    def _drf_generic_actions_for_class(
-        self, cls: ClassRecord, seen: set[str] | None = None
-    ) -> list[tuple[str, str]]:
-        if seen is None:
-            seen = set()
-        if cls.qualname in seen:
-            return []
-        seen.add(cls.qualname)
-        actions: list[tuple[str, str]] = []
-        for base_name in cls.base_names:
-            tail = base_name.rsplit(".", 1)[-1]
-            if tail in _DRF_GENERIC_VIEW_ACTIONS:
-                actions.extend(_DRF_GENERIC_VIEW_ACTIONS[tail])
-        if not actions:
-            cls_mod = self.modules_by_name.get(cls.module)
-            if cls_mod is not None:
-                for base_name in cls.base_names:
-                    base_cls = self._resolve_class_by_ref(cls_mod, base_name)
-                    if base_cls is not None:
-                        actions.extend(self._drf_generic_actions_for_class(base_cls, seen))
-        deduped: list[tuple[str, str]] = []
-        seen_pairs: set[tuple[str, str]] = set()
-        for pair in actions:
-            if pair not in seen_pairs:
-                seen_pairs.add(pair)
-                deduped.append(pair)
-        return deduped
+    def _external_base_names(self, cls: ClassRecord) -> list[str]:
+        """Names of framework classes that `cls` or its repo ancestors extend."""
+        names: list[str] = []
+        for owner in self._class_and_bases(cls.qualname):
+            owner_mod = self.modules_by_name.get(owner.module)
+            for base in owner.base_names:
+                if owner_mod and self._resolve_class_by_ref(owner_mod, base) is None:
+                    names.append(base.rsplit(".", 1)[-1])
+        return names
+
+    def _allowed_http_methods(self, cls: ClassRecord) -> set[str] | None:
+        for owner in self._class_and_bases(cls.qualname):
+            for stmt in owner.node.body:
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and any(
+                        isinstance(t, ast.Name) and t.id == "http_method_names"
+                        for t in stmt.targets
+                    )
+                    and isinstance(stmt.value, (ast.List, ast.Tuple))
+                ):
+                    return {m.upper() for m in _eval_str_list(stmt.value, {})}
+        return None
+
+    def _action_handler(self, cls: ClassRecord, name: str) -> FunctionRecord:
+        """The repo method for an action, or a stand-in when the framework provides it."""
+        found = self._lookup_class_method(cls, name)
+        if found is not None:
+            return found[1]
+        node = ast.parse(f"def {name}(self, request): pass").body[0]
+        node.lineno = node.end_lineno = cls.line
+        return FunctionRecord(
+            qualname=f"{cls.qualname}.{name}",
+            name=name,
+            module=cls.module,
+            file=cls.file,
+            line=cls.line,
+            end_line=cls.line,
+            node=node,
+            class_qualname=cls.qualname,
+        )
+
+    def _class_view_actions(self, cls: ClassRecord) -> list[tuple[str, FunctionRecord]]:
+        """HTTP verbs answered by a class-based view, with the method that handles each."""
+        actions: dict[str, FunctionRecord] = {}
+        for base in self._external_base_names(cls):
+            for verb, action_name in _DRF_GENERIC_VIEW_ACTIONS.get(base, ()):
+                actions.setdefault(verb, self._action_handler(cls, action_name))
+        for verb in _DJANGO_HTTP_VERBS:
+            found = self._lookup_class_method(cls, verb)
+            if found is not None:
+                actions[verb.upper()] = found[1]
+        allowed = self._allowed_http_methods(cls)
+        return [
+            (verb, fn) for verb, fn in actions.items() if allowed is None or verb in allowed
+        ]
 
     def _emit_drf_router_routes(
         self,
@@ -1801,291 +1932,393 @@ class RepositoryAnalyzer:
         prefixes: list[str],
     ) -> None:
         for raw_prefix, vs_expr, reg_line in router_regs:
-            vs_dotted = _dotted_name(vs_expr)
-            if not vs_dotted:
+            dotted = _dotted_name(vs_expr)
+            cls = self._resolve_dotted_in_module(mod, dotted)[0] if dotted else None
+            if not isinstance(cls, ClassRecord):
+                self._external_django_views.append(f"{mod.file}:{reg_line}")
                 continue
-            sym, _reason = self._resolve_dotted_in_module(mod, vs_dotted)
-            if not isinstance(sym, ClassRecord):
-                continue
-            clean_prefix = raw_prefix.strip("/")
-            base_path = f"/{clean_prefix}/" if clean_prefix else "/"
-            detail_path = f"/{clean_prefix}/<pk>/" if clean_prefix else "/<pk>/"
-            for action_name, method, is_detail in _DRF_VIEWSET_ACTIONS:
-                found = self._lookup_class_method(sym, action_name)
-                if found is None:
+            base = raw_prefix.strip("/")
+            base = f"{base}/" if base else ""
+            lookup = (
+                self._get_class_str_attr(cls, "lookup_url_kwarg")
+                or self._get_class_str_attr(cls, "lookup_field")
+                or "pk"
+            )
+            detail = f"{base}<{lookup}>/"
+            inherited = {
+                action
+                for name in self._external_base_names(cls)
+                for action in _DRF_INHERITED_ACTIONS.get(name, ())
+            }
+            allowed = self._allowed_http_methods(cls)
+            found: list[tuple[str, str, FunctionRecord]] = [
+                (method, detail if is_detail else base, self._action_handler(cls, action))
+                for action, method, is_detail in _DRF_VIEWSET_ACTIONS
+                if action in inherited or self._lookup_class_method(cls, action)
+            ]
+            seen_actions: set[str] = set()
+            for owner in self._class_and_bases(cls.qualname):
+                owner_mod = self.modules_by_name.get(owner.module, mod)
+                for name, method_fn in owner.methods.items():
+                    if name in seen_actions:
+                        continue
+                    seen_actions.add(name)
+                    meta = _extract_drf_action_decorator(method_fn, owner_mod)
+                    if meta is None:
+                        continue
+                    is_detail, methods, url_path = meta
+                    path = f"{detail if is_detail else base}{url_path}/"
+                    found.extend((method, path, method_fn) for method in methods)
+            for method, path, handler in found:
+                if allowed is not None and method not in allowed:
                     continue
-                _, method_fn = found
-                local_path = detail_path if is_detail else base_path
                 self._emit_django_route(
                     seen_route_ids,
                     method,
                     prefixes,
-                    local_path,
-                    method_fn,
+                    path,
+                    handler,
                     mod.file,
                     reg_line,
-                    handler_name=f"{sym.name}.{method_fn.name}",
+                    handler_name=f"{cls.name}.{handler.name}",
                 )
-            cls_mod = self.modules_by_name.get(sym.module, mod)
-            for method_name, method_fn in sym.methods.items():
-                action_meta = _extract_drf_action_decorator(method_fn, cls_mod)
-                if action_meta is None:
-                    continue
-                is_detail, methods, url_path = action_meta
-                if is_detail:
-                    local_path = (
-                        f"/{clean_prefix}/<pk>/{url_path}/"
-                        if clean_prefix
-                        else f"/<pk>/{url_path}/"
-                    )
+
+    def _expand_url_items(
+        self, mod: ModuleIndex, expr: ast.expr, depth: int = 0
+    ) -> list[tuple[ModuleIndex, ast.expr | str]]:
+        """Flatten a urlpatterns expression into `path()` calls and DRF router names."""
+        if depth > 12:
+            return []
+        if isinstance(expr, (ast.List, ast.Tuple)):
+            items: list[tuple[ModuleIndex, ast.expr | str]] = []
+            for elt in expr.elts:
+                if isinstance(elt, ast.Starred):
+                    items.extend(self._expand_url_items(mod, elt.value, depth + 1))
                 else:
-                    local_path = (
-                        f"/{clean_prefix}/{url_path}/"
-                        if clean_prefix
-                        else f"/{url_path}/"
-                    )
-                for method in methods:
-                    self._emit_django_route(
-                        seen_route_ids,
-                        method,
-                        prefixes,
-                        local_path,
-                        method_fn,
-                        mod.file,
-                        reg_line,
-                        handler_name=f"{sym.name}.{method_name}",
-                    )
+                    items.append((mod, elt))
+            return items
+        if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+            return [
+                *self._expand_url_items(mod, expr.left, depth + 1),
+                *self._expand_url_items(mod, expr.right, depth + 1),
+            ]
+        if isinstance(expr, ast.Call):
+            leaf = (_dotted_name(expr.func) or "").rsplit(".", 1)[-1]
+            if leaf == "i18n_patterns":
+                return [(mod, arg) for arg in expr.args]
+            if leaf == "format_suffix_patterns" and expr.args:
+                return self._expand_url_items(mod, expr.args[0], depth + 1)
+            return []
+        if isinstance(expr, ast.Name):
+            if expr.id in self._url_lists.get(mod.file, {}):
+                return [
+                    item
+                    for part in self._url_lists[mod.file][expr.id]
+                    for item in self._expand_url_items(mod, part, depth + 1)
+                ]
+            imported = mod.imports.get(expr.id, "")
+            if "." in imported:
+                owner_name, name = imported.rsplit(".", 1)
+                owner = self.modules_by_name.get(owner_name)
+                if owner is not None and owner is not mod:
+                    return self._expand_url_items(owner, ast.Name(id=name), depth + 1)
+            return []
+        if isinstance(expr, ast.Attribute):
+            if expr.attr == "urls" and isinstance(expr.value, ast.Name):
+                name, owner = expr.value.id, mod
+                imported = mod.imports.get(name, "")
+                if name not in self._drf_routers.get(mod.file, {}) and "." in imported:
+                    owner_name, name = imported.rsplit(".", 1)
+                    owner = self.modules_by_name.get(owner_name)
+                if owner is not None and name in self._drf_routers.get(owner.file, {}):
+                    return [(owner, name)]
+            owner_ref = _dotted_name(expr.value)
+            owner = self._module_from_ref(mod, owner_ref) if owner_ref else None
+            if owner is not None:
+                return self._expand_url_items(owner, ast.Name(id=expr.attr), depth + 1)
+        return []
+
+    def _module_from_ref(self, mod: ModuleIndex, dotted: str) -> ModuleIndex | None:
+        head, _, tail = dotted.partition(".")
+        if head in mod.imports:
+            target = ".".join(p for p in (mod.imports[head], tail) if p)
+            if target in self.modules_by_name:
+                return self.modules_by_name[target]
+        return self.modules_by_name.get(dotted)
+
+    def _django_include_items(
+        self, mod: ModuleIndex, call: ast.Call
+    ) -> tuple[list[tuple[ModuleIndex, ast.expr | str]], ModuleIndex | None]:
+        """Items behind `include(...)`, plus the URL module when a whole module is included."""
+        if not call.args:
+            return [], None
+        arg = call.args[0]
+        if isinstance(arg, ast.Tuple) and arg.elts:
+            arg = arg.elts[0]
+        ref = _eval_str_expr(arg, mod.string_consts)
+        target = self.modules_by_name.get(ref) if ref else None
+        if ref is None:
+            items = self._expand_url_items(mod, arg)
+            if items:
+                return items, None
+            dotted = _dotted_name(arg)
+            target = self._module_from_ref(mod, dotted) if dotted else None
+        if target is None:
+            return [], None
+        return self._expand_url_items(target, ast.Name(id="urlpatterns")), target
 
     def _discover_django_routes(self, seen_route_ids: set[str]) -> None:
-        url_helpers = {"path", "re_path", "url"}
-        url_mods: dict[str, tuple[ModuleIndex, list[ast.expr]]] = {}
-        drf_routers_by_mod: dict[str, dict[str, list[tuple[str, ast.expr, int]]]] = {}
-        for mod in self.modules_by_file.values():
-            entries = _extract_django_urlpatterns_items(mod)
-            if entries:
-                url_mods[mod.module] = (mod, entries)
-            regs = _extract_drf_router_registrations(mod)
-            if regs:
-                drf_routers_by_mod[mod.module] = regs
-        if not url_mods:
-            return
-
-        include_edges: dict[str, list[tuple[str, str]]] = {}
-        included_targets: set[str] = set()
-        for mod_name, (mod, entries) in url_mods.items():
-            for item in entries:
-                if not isinstance(item, ast.Call):
-                    continue
-                helper = self._callee_matches_django(item.func, mod, url_helpers)
-                if helper is None or len(item.args) < 2:
-                    continue
-                view_expr = item.args[1]
-                if not (
-                    isinstance(view_expr, ast.Call)
-                    and self._callee_matches_django(view_expr.func, mod, {"include"})
+        self._url_lists = {
+            mod.file: _collect_url_lists(mod) for mod in self.modules_by_file.values()
+        }
+        self._drf_routers = {
+            mod.file: _extract_drf_router_registrations(mod)
+            for mod in self.modules_by_file.values()
+        }
+        self._external_django_views: list[str] = []
+        url_mods = {
+            mod.file: mod
+            for mod in self.modules_by_file.values()
+            if "urlpatterns" in self._url_lists[mod.file]
+        }
+        included: set[str] = set()
+        for mod in url_mods.values():
+            for call in ast.walk(mod.tree):
+                if isinstance(call, ast.Call) and self._callee_matches_django(
+                    call.func, mod, {"include"}
                 ):
-                    continue
-                raw_pat = _eval_str_expr(item.args[0], mod.string_consts)
-                if raw_pat is None:
-                    continue
-                target_mod = self._resolve_django_include_target(mod, view_expr)
-                if target_mod is None or target_mod.module not in url_mods:
-                    continue
-                is_regex = helper in ("re_path", "url")
-                prefix = _django_route_to_display_path(raw_pat, is_regex=is_regex)
-                prefix_clean = "" if prefix == "/" else prefix
-                include_edges.setdefault(mod_name, []).append(
-                    (target_mod.module, prefix_clean)
+                    target = self._django_include_items(mod, call)[1]
+                    if target is not None and target is not mod:
+                        included.add(target.file)
+        roots = [f for f in sorted(url_mods) if f not in included] or sorted(url_mods)
+        for file in roots:
+            mod = url_mods[file]
+            self._walk_django_urls(
+                seen_route_ids,
+                self._expand_url_items(mod, ast.Name(id="urlpatterns")),
+                [],
+                frozenset({file}),
+            )
+        if self._external_django_views:
+            places = list(dict.fromkeys(self._external_django_views))
+            self.warnings.append(
+                f"{len(places)} Django URL pattern(s) point to URLs or views Atlas could not find in "
+                f"this repository, starting at {places[0]}"
+            )
+
+    def _walk_django_urls(
+        self,
+        seen_route_ids: set[str],
+        items: list[tuple[ModuleIndex, ast.expr | str]],
+        prefixes: list[str],
+        visited: frozenset[str],
+    ) -> None:
+        if len(prefixes) > 12:
+            return
+        for mod, item in items:
+            if isinstance(item, str):
+                self._emit_drf_router_routes(
+                    seen_route_ids, mod, self._drf_routers[mod.file][item], prefixes
                 )
-                included_targets.add(target_mod.module)
-
-        mount_prefixes: dict[str, list[list[str]]] = {}
-        roots = [m for m in sorted(url_mods) if m not in included_targets] or sorted(url_mods)
-        queue: deque[tuple[str, list[str], frozenset[str]]] = deque()
-        for root_mod in roots:
-            mount_prefixes.setdefault(root_mod, []).append([])
-            queue.append((root_mod, [], frozenset({root_mod})))
-
-        while queue:
-            cur_mod, cur_prefixes, visited = queue.popleft()
-            for child_mod, edge_prefix in include_edges.get(cur_mod, []):
-                if child_mod in visited:
-                    continue
-                next_prefixes = [*cur_prefixes, edge_prefix] if edge_prefix else list(cur_prefixes)
-                mount_prefixes.setdefault(child_mod, []).append(next_prefixes)
-                queue.append((child_mod, next_prefixes, visited | {child_mod}))
-
-        for mod_name in sorted(url_mods):
-            mod, entries = url_mods[mod_name]
-            states = mount_prefixes.get(mod_name) or [[]]
-            mod_routers = drf_routers_by_mod.get(mod_name, {})
-            for item in entries:
-                if not isinstance(item, ast.Call):
-                    continue
-                helper = self._callee_matches_django(item.func, mod, url_helpers)
-                if helper is None or len(item.args) < 2:
-                    continue
-                view_expr = item.args[1]
-                raw_pat = _eval_str_expr(item.args[0], mod.string_consts)
-                if raw_pat is None:
+                continue
+            if not isinstance(item, ast.Call):
+                continue
+            helper = self._callee_matches_django(item.func, mod, {"path", "re_path", "url"})
+            kwargs = {kw.arg: kw.value for kw in item.keywords}
+            route_expr = item.args[0] if item.args else kwargs.get("route", kwargs.get("regex"))
+            view = item.args[1] if len(item.args) > 1 else kwargs.get("view")
+            if helper is None or route_expr is None or view is None:
+                continue
+            raw = self._resolve_prefix_expr(mod, route_expr)
+            if raw is None:
+                if not (
+                    isinstance(view, ast.Call)
+                    and self._callee_matches_django(view.func, mod, {"include"})
+                ):
                     self.warnings.append(
                         f"Skipped dynamic Django URL pattern in {mod.file}:{item.lineno}"
                     )
                     continue
-                is_regex = helper in ("re_path", "url")
-                local_path = _django_route_to_display_path(raw_pat, is_regex=is_regex)
-
-                # DRF router inclusion: path("prefix/", include(router.urls))
-                if isinstance(view_expr, ast.Call) and self._callee_matches_django(
-                    view_expr.func, mod, {"include"}
-                ):
-                    if view_expr.args:
-                        inc_arg = view_expr.args[0]
-                        if (
-                            isinstance(inc_arg, ast.Attribute)
-                            and inc_arg.attr == "urls"
-                            and isinstance(inc_arg.value, ast.Name)
-                            and inc_arg.value.id in mod_routers
-                        ):
-                            edge_prefix = "" if local_path == "/" else local_path
-                            for prefixes in states:
-                                next_prefixes = (
-                                    [*prefixes, edge_prefix]
-                                    if edge_prefix
-                                    else list(prefixes)
-                                )
-                                self._emit_drf_router_routes(
-                                    seen_route_ids,
-                                    mod,
-                                    mod_routers[inc_arg.value.id],
-                                    next_prefixes,
-                                )
-                    continue
-
-                # Django CBV / DRF APIView: path("...", views.TaskDetailView.as_view())
-                if (
-                    isinstance(view_expr, ast.Call)
-                    and isinstance(view_expr.func, ast.Attribute)
-                    and view_expr.func.attr == "as_view"
-                ):
-                    cls_dotted = _dotted_name(view_expr.func.value)
-                    if not cls_dotted:
-                        continue
-                    cls_sym, _reason = self._resolve_dotted_in_module(mod, cls_dotted)
-                    if not isinstance(cls_sym, ClassRecord):
-                        continue
-                    emitted_mapping = False
-                    if view_expr.args and isinstance(view_expr.args[0], ast.Dict):
-                        for k_node, v_node in zip(
-                            view_expr.args[0].keys, view_expr.args[0].values
-                        ):
-                            if k_node is None:
-                                continue
-                            m_str = _eval_str_expr(k_node, mod.string_consts)
-                            a_str = _eval_str_expr(v_node, mod.string_consts)
-                            if not m_str or not a_str:
-                                continue
-                            found = self._lookup_class_method(cls_sym, a_str)
-                            if found is None:
-                                continue
-                            emitted_mapping = True
-                            for prefixes in states:
-                                self._emit_django_route(
-                                    seen_route_ids,
-                                    m_str.upper(),
-                                    prefixes,
-                                    local_path,
-                                    found[1],
-                                    mod.file,
-                                    item.lineno,
-                                    handler_name=f"{cls_sym.name}.{found[1].name}",
-                                )
-                    if not emitted_mapping:
-                        emitted_verb = False
-                        for verb in _DJANGO_HTTP_VERBS:
-                            found = self._lookup_class_method(cls_sym, verb)
-                            if found is None:
-                                continue
-                            emitted_verb = True
-                            for prefixes in states:
-                                self._emit_django_route(
-                                    seen_route_ids,
-                                    verb.upper(),
-                                    prefixes,
-                                    local_path,
-                                    found[1],
-                                    mod.file,
-                                    item.lineno,
-                                    handler_name=f"{cls_sym.name}.{found[1].name}",
-                                )
-                        if not emitted_verb:
-                            for verb, action_name in self._drf_generic_actions_for_class(
-                                cls_sym
-                            ):
-                                found = self._lookup_class_method(cls_sym, action_name)
-                                if found is None:
-                                    continue
-                                for prefixes in states:
-                                    self._emit_django_route(
-                                        seen_route_ids,
-                                        verb,
-                                        prefixes,
-                                        local_path,
-                                        found[1],
-                                        mod.file,
-                                        item.lineno,
-                                        handler_name=f"{cls_sym.name}.{found[1].name}",
-                                    )
-                    continue
-
-                # Function-based view
-                dotted = _dotted_name(view_expr)
-                if not dotted:
-                    continue
-                sym, _reason = self._resolve_dotted_in_module(mod, dotted)
-                if not isinstance(sym, FunctionRecord):
-                    continue
-                methods = _extract_django_fbv_methods(
-                    sym, self.modules_by_name.get(sym.module, mod)
+                # Usually an optional base path from settings, empty by default.
+                raw = ""
+                self.warnings.append(
+                    f"Unknown URL prefix in {mod.file}:{item.lineno}; "
+                    "routes below it are shown without that prefix"
                 )
-                for prefixes in states:
-                    for method in methods:
-                        self._emit_django_route(
-                            seen_route_ids,
-                            method,
-                            prefixes,
-                            local_path,
-                            sym,
-                            mod.file,
-                            item.lineno,
-                        )
+            local = _clean_django_pattern(raw, is_regex=helper != "path")
 
-            # Support `urlpatterns += router.urls`
-            for stmt in mod.tree.body:
-                if (
-                    isinstance(stmt, ast.AugAssign)
-                    and isinstance(stmt.target, ast.Name)
-                    and stmt.target.id == "urlpatterns"
-                    and isinstance(stmt.op, ast.Add)
-                    and isinstance(stmt.value, ast.Attribute)
-                    and stmt.value.attr == "urls"
-                    and isinstance(stmt.value.value, ast.Name)
-                    and stmt.value.value.id in mod_routers
-                ):
-                    for prefixes in states:
-                        self._emit_drf_router_routes(
-                            seen_route_ids,
-                            mod,
-                            mod_routers[stmt.value.value.id],
-                            prefixes,
-                        )
+            if isinstance(view, ast.Call) and self._callee_matches_django(
+                view.func, mod, {"include"}
+            ):
+                children, target = self._django_include_items(mod, view)
+                if not children:
+                    self._external_django_views.append(f"{mod.file}:{item.lineno}")
+                if target is not None and target.file in visited:
+                    continue
+                self._walk_django_urls(
+                    seen_route_ids,
+                    children,
+                    [*prefixes, local] if local else prefixes,
+                    visited | {target.file} if target is not None else visited,
+                )
+                continue
+
+            # Unwrap decorators applied in the URLconf: `login_required(View.as_view())`.
+            while (
+                isinstance(view, ast.Call)
+                and not (isinstance(view.func, ast.Attribute) and view.func.attr == "as_view")
+                and view.args
+            ):
+                view = view.args[-1]
+            handlers = self._django_view_handlers(mod, view)
+            if not handlers:
+                self._external_django_views.append(f"{mod.file}:{item.lineno}")
+            for method, fn, name in handlers:
+                self._emit_django_route(
+                    seen_route_ids,
+                    method,
+                    prefixes,
+                    local,
+                    fn,
+                    mod.file,
+                    item.lineno,
+                    handler_name=name,
+                )
+
+    def _django_view_handlers(
+        self, mod: ModuleIndex, view: ast.expr
+    ) -> list[tuple[str, FunctionRecord, str]]:
+        as_view = (
+            isinstance(view, ast.Call)
+            and isinstance(view.func, ast.Attribute)
+            and view.func.attr == "as_view"
+        )
+        dotted = _dotted_name(view.func.value if as_view else view)
+        if not dotted or dotted.endswith(".site.urls"):
+            return []
+        sym, _reason = self._resolve_dotted_in_module(mod, dotted)
+        if sym is None:
+            # A view from Django or another package: list the route, but there is no body to trace.
+            node = ast.parse("def view(request, **kwargs): pass").body[0]
+            node.lineno = node.end_lineno = view.lineno
+            stand_in = FunctionRecord(
+                qualname=dotted,
+                name=dotted,
+                module=mod.module,
+                file=mod.file,
+                line=view.lineno,
+                end_line=view.lineno,
+                node=node,
+            )
+            verbs = _DRF_GENERIC_VIEW_ACTIONS.get(dotted.rsplit(".", 1)[-1])
+            return [(verb, stand_in, dotted) for verb, _ in verbs or [("ANY", "")]]
+        if isinstance(sym, FunctionRecord):
+            view_mod = self.modules_by_name.get(sym.module, mod)
+            return [
+                (method, sym, sym.name)
+                for method in _extract_django_fbv_methods(sym, view_mod)
+            ]
+        if not as_view or not isinstance(sym, ClassRecord):
+            return []
+        mapping = view.args[0] if view.args else None
+        if isinstance(mapping, ast.Dict):
+            pairs: list[tuple[str, FunctionRecord]] = []
+            for key, value in zip(mapping.keys, mapping.values):
+                verb = _eval_str_expr(key, mod.string_consts) if key is not None else None
+                action = _eval_str_expr(value, mod.string_consts)
+                if verb and action:
+                    pairs.append((verb.upper(), self._action_handler(sym, action)))
+        else:
+            pairs = self._class_view_actions(sym)
+            if not pairs:
+                pairs = [("ANY", self._action_handler(sym, "dispatch"))]
+        return [(verb, fn, f"{sym.name}.{fn.name}") for verb, fn in pairs]
+
+    def _framework_base(
+        self, mod: ModuleIndex, expr: ast.expr, seen: set[str] | None = None
+    ) -> tuple[str, list[ClassRecord]] | None:
+        """Follow a repo class up to the FastAPI/Flask class it extends."""
+        seen = seen or set()
+        for name in ("FastAPI", "APIRouter"):
+            if self._callee_matches(expr, mod, name):
+                return name, []
+        for name in ("Flask", "Blueprint"):
+            if self._callee_matches_flask(expr, mod, name):
+                return name, []
+        dotted = _dotted_name(expr)
+        if not dotted or len(seen) > 6:
+            return None
+        sym, _ = self._resolve_dotted_in_module(mod, dotted)
+        if not isinstance(sym, ClassRecord) or sym.qualname in seen:
+            return None
+        seen.add(sym.qualname)
+        cls_mod = self.modules_by_name.get(sym.module)
+        for base in sym.node.bases if cls_mod else []:
+            found = self._framework_base(cls_mod, base, seen)
+            if found is not None:
+                return found[0], [sym, *found[1]]
+        return None
+
+    def _resolve_custom_routers(self) -> None:
+        for mod in self.modules_by_file.values():
+            for var_name, call, line in mod.custom_router_assigns:
+                if var_name in mod.router_vars or var_name in mod.fastapi_vars:
+                    continue
+                found = self._framework_base(mod, call.func)
+                if found is None:
+                    # A router class built at runtime still takes APIRouter's arguments.
+                    leaf = (_dotted_name(call.func) or "").rsplit(".", 1)[-1]
+                    if not leaf.endswith("Router") or not (
+                        {kw.arg for kw in call.keywords} & {"prefix", "tags"}
+                        or any(hit.target_var == var_name for hit in mod.route_hits)
+                    ):
+                        continue
+                    found = ("APIRouter", [])
+                kind, classes = found
+                self._check_app_or_router_assign(mod, var_name, call, line, kind)
+                rdef = mod.router_vars.get(var_name)
+                if rdef is None:
+                    continue
+                # Pick up `super().__init__(dependencies=[...], prefix=...)` defaults.
+                for cls in classes:
+                    init = cls.methods.get("__init__")
+                    cls_mod = self.modules_by_name.get(cls.module)
+                    if init is None or cls_mod is None:
+                        continue
+                    for node in ast.walk(init.node):
+                        if (
+                            isinstance(node, ast.Call)
+                            and isinstance(node.func, ast.Attribute)
+                            and node.func.attr == "__init__"
+                        ):
+                            for kw in node.keywords:
+                                if kw.arg == "dependencies":
+                                    rdef.dependencies.extend(
+                                        _extract_depends_from_list(kw.value, cls_mod)
+                                    )
+                                elif kw.arg == "prefix" and not rdef.prefix:
+                                    rdef.prefix = (
+                                        _eval_str_expr(kw.value, cls_mod.string_consts) or ""
+                                    )
 
     def _check_app_or_router_assign(
-        self, mod: ModuleIndex, var_name: str, value: ast.expr, line: int
+        self,
+        mod: ModuleIndex,
+        var_name: str,
+        value: ast.expr,
+        line: int,
+        kind: str | None = None,
     ) -> None:
         if not isinstance(value, ast.Call):
             return
-        if self._callee_matches(value.func, mod, "FastAPI"):
+        if kind is None and not any(
+            self._callee_matches(value.func, mod, name)
+            or self._callee_matches_flask(value.func, mod, name)
+            for name in ("FastAPI", "APIRouter", "Flask", "Blueprint")
+        ):
+            mod.custom_router_assigns.append((var_name, value, line))
+            return
+        if kind == "FastAPI" or self._callee_matches(value.func, mod, "FastAPI"):
             mod.fastapi_vars.add(var_name)
             deps: list[tuple[str, ast.expr, int]] = []
             for kw in value.keywords:
@@ -2103,7 +2336,7 @@ class RepositoryAnalyzer:
             if deps:
                 mod.app_deps[var_name] = deps
             return
-        if self._callee_matches(value.func, mod, "APIRouter"):
+        if kind == "APIRouter" or self._callee_matches(value.func, mod, "APIRouter"):
             prefix = ""
             prefix_expr: ast.expr | None = None
             tags: list[str] = []
@@ -2129,11 +2362,11 @@ class RepositoryAnalyzer:
                 dependencies=deps,
             )
             return
-        if self._callee_matches_flask(value.func, mod, "Flask"):
+        if kind == "Flask" or self._callee_matches_flask(value.func, mod, "Flask"):
             mod.fastapi_vars.add(var_name)
             mod.flask_vars.add(var_name)
             return
-        if self._callee_matches_flask(value.func, mod, "Blueprint"):
+        if kind == "Blueprint" or self._callee_matches_flask(value.func, mod, "Blueprint"):
             prefix = ""
             prefix_expr = None
             for kw in value.keywords:
@@ -2485,6 +2718,7 @@ class RepositoryAnalyzer:
         for dec in stmt.decorator_list:
             # Bare Flask lifecycle decorators like `@app.before_request` / `@bp.after_request`
             if isinstance(dec, ast.Attribute) and dec.attr in (
+                "before_app_request",
                 "before_request",
                 "after_request",
                 "teardown_request",
@@ -2496,6 +2730,8 @@ class RepositoryAnalyzer:
                     or target_var in mod.blueprint_vars
                     or any("flask" in imp for imp in mod.imports.values())
                 ):
+                    if dec.attr.startswith("before_"):
+                        mod.before_request_hooks.append((target_var, dec.attr, fn))
                     hook_kind = (
                         "lifespan"
                         if dec.attr.startswith("teardown_")
@@ -2599,7 +2835,11 @@ class RepositoryAnalyzer:
                 or has_fastapi_import
                 or has_flask_import
             )
-            if not is_known_target:
+            # The target may be a router imported from another module; that is confirmed later.
+            if not is_known_target and not (
+                target_var in mod.imports
+                or any(target_var == name for name, _, _ in mod.custom_router_assigns)
+            ):
                 continue
 
             path_expr: ast.expr | None = dec.args[0] if dec.args else None
@@ -2667,44 +2907,59 @@ class RepositoryAnalyzer:
                     deprecated=deprecated,
                     framework="flask" if is_flask_target else "fastapi",
                     path_expr=deferred_path_expr,
+                    known_target=is_known_target,
                 )
             )
 
     def _is_mount_target(self, target_mod: ModuleIndex, var_name: str) -> bool:
         return var_name in target_mod.router_vars or var_name in target_mod.fastapi_vars
 
+    def _exported_router(
+        self, mod_name: str, var_name: str, seen: set[str] | None = None
+    ) -> tuple[str, str] | None:
+        """Find a router by module and name, following `from .x import router` re-exports."""
+        seen = seen or set()
+        target_mod = self.modules_by_name.get(mod_name)
+        if target_mod is None or target_mod.module in seen:
+            return None
+        if self._is_mount_target(target_mod, var_name):
+            return (target_mod.module, var_name)
+        imp = target_mod.imports.get(var_name)
+        if not imp or "." not in imp:
+            return None
+        seen.add(target_mod.module)
+        next_mod, next_var = imp.rsplit(".", 1)
+        return self._exported_router(next_mod, next_var, seen)
+
     def _resolve_router_ref(
-        self, from_mod: ModuleIndex, expr: ast.expr
+        self,
+        from_mod: ModuleIndex,
+        expr: ast.expr,
+        scope_imports: dict[str, str] | None = None,
     ) -> tuple[str, str] | None:
         dotted = _dotted_name(expr)
         if not dotted:
             return None
         parts = dotted.split(".")
+        imports = {**from_mod.imports, **(scope_imports or {})}
         if len(parts) == 1:
             name = parts[0]
-            if self._is_mount_target(from_mod, name):
+            imp = (scope_imports or {}).get(name)
+            if imp is None and self._is_mount_target(from_mod, name):
                 return (from_mod.module, name)
-            imp = from_mod.imports.get(name)
+            imp = imp or imports.get(name)
             if imp and "." in imp:
-                mod_name, var_name = imp.rsplit(".", 1)
-                target_mod = self.modules_by_name.get(mod_name)
-                if target_mod and self._is_mount_target(target_mod, var_name):
-                    return (target_mod.module, var_name)
+                return self._exported_router(*imp.rsplit(".", 1))
             return None
 
         head, rest = parts[0], parts[1:]
-        imp = from_mod.imports.get(head)
+        imp = imports.get(head)
         if imp:
-            candidate_mod_name = ".".join([imp, *rest[:-1]]) if len(rest) > 1 else imp
-            var_name = rest[-1]
-            target_mod = self.modules_by_name.get(candidate_mod_name)
-            if target_mod and self._is_mount_target(target_mod, var_name):
-                return (target_mod.module, var_name)
-            # Support `import app.routers.books` -> imp == "app", parts == ["app", "routers", "books", "router"]
-            full_mod_name = ".".join(parts[:-1])
-            target_mod = self.modules_by_name.get(full_mod_name)
-            if target_mod and self._is_mount_target(target_mod, var_name):
-                return (target_mod.module, var_name)
+            found = self._exported_router(".".join([imp, *rest[:-1]]), rest[-1])
+            if found is not None:
+                return found
+            # `import app.routers.books` binds `app`, so try the full dotted module too.
+            return self._exported_router(".".join(parts[:-1]), rest[-1])
         return None
 
     def _resolve_class_by_ref(
@@ -2841,7 +3096,74 @@ class RepositoryAnalyzer:
                                     return val
         return None
 
+    def _guard_dependencies(
+        self, fn: FunctionRecord
+    ) -> list[tuple[str, ast.expr, int]]:
+        """Access-control decorators such as `@jwt_required` or `@auth.login_required`."""
+        deps: list[tuple[str, ast.expr, int]] = []
+        for dec in fn.node.decorator_list:
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            dotted = _dotted_name(target)
+            if not dotted:
+                continue
+            leaf = dotted.rsplit(".", 1)[-1]
+            if _GUARD_DECORATOR_RE.search(leaf) and "optional" not in leaf:
+                deps.append((fn.module, target, dec.lineno))
+        return deps
+
+    def _before_request_dependencies(
+        self, mod: ModuleIndex, router_key: tuple[str, str]
+    ) -> list[tuple[str, ast.expr, int]]:
+        """Guards applied to a whole blueprint or app by a `before_request` hook."""
+        deps: list[tuple[str, ast.expr, int]] = []
+        for hook_mod in self.modules_by_file.values():
+            for target_var, _attr, fn in hook_mod.before_request_hooks:
+                if router_key != self._resolve_router_ref(
+                    hook_mod, ast.Name(id=target_var)
+                ):
+                    continue
+                guards = self._guard_dependencies(fn)
+                if guards:
+                    deps.append((fn.module, ast.Name(id=fn.name), guards[0][2]))
+                    deps.extend(guards)
+        return deps
+
+    def _class_attr_dependencies(
+        self, fn: FunctionRecord
+    ) -> list[tuple[str, ast.expr, int]]:
+        """`service: Service = Depends(get_service)` attributes on class-based controllers."""
+        deps: list[tuple[str, ast.expr, int]] = []
+        for cls in self._class_and_bases(fn.class_qualname):
+            cls_mod = self.modules_by_name.get(cls.module)
+            if cls_mod is None:
+                continue
+            for stmt in cls.node.body:
+                if not isinstance(stmt, ast.AnnAssign) or stmt.value is None:
+                    continue
+                call = _is_depends_call(stmt.value, cls_mod)
+                if call is not None:
+                    target = call.args[0] if call.args else stmt.annotation
+                    deps.append((cls.module, target, stmt.lineno))
+        return deps
+
+    def _class_and_bases(self, qualname: str | None) -> list[ClassRecord]:
+        first = self.classes_by_qualname.get(qualname or "")
+        ordered: list[ClassRecord] = []
+        pending = [first] if first is not None else []
+        while pending:
+            cls = pending.pop(0)
+            if any(cls.qualname == seen.qualname for seen in ordered):
+                continue
+            ordered.append(cls)
+            cls_mod = self.modules_by_name.get(cls.module)
+            for base_name in cls.base_names if cls_mod else []:
+                base = self._resolve_class_by_ref(cls_mod, base_name)
+                if base is not None:
+                    pending.append(base)
+        return ordered
+
     def _discover_routes(self) -> None:
+        self._resolve_custom_routers()
         # Resolve imperative add_api_route(...) calls now that all modules are indexed.
         for mod in self.modules_by_file.values():
             for pending in mod.api_route_calls:
@@ -2902,13 +3224,22 @@ class RepositoryAnalyzer:
             for app_var in sorted(mod.fastapi_vars):
                 app_roots.append((mod.module, app_var))
             for inc in mod.include_calls:
-                child_key = self._resolve_router_ref(mod, inc.router_expr)
+                child_key = self._resolve_router_ref(
+                    mod, inc.router_expr, inc.scope_imports
+                )
                 if child_key is None:
                     continue
                 child_mod = self.modules_by_name.get(child_key[0])
                 if child_mod and child_key[1] in child_mod.fastapi_vars:
                     mounted_apps.add(child_key)
-                parent_key = (mod.module, inc.parent_var)
+                parent_key = self._resolve_router_ref(
+                    mod, ast.Name(id=inc.parent_var), inc.scope_imports
+                )
+                if parent_key is None:
+                    parent_key = (mod.module, inc.parent_var)
+                    # `def register_blueprints(app): ...` receives the app as an argument.
+                    if inc.in_function and parent_key not in app_roots:
+                        app_roots.append(parent_key)
                 children.setdefault(parent_key, []).append((child_key, inc))
 
         unmounted_roots = [r for r in app_roots if r not in mounted_apps]
@@ -2942,6 +3273,23 @@ class RepositoryAnalyzer:
             root_deps = list(root_mod.app_deps.get(root[1], [])) if root_mod else []
             queue.append((root, [], [], root_deps, frozenset([root])))
 
+        # Routers that nothing includes (or that are included dynamically) start their own tree,
+        # so everything below them still gets the prefixes Atlas can see.
+        included_keys = {child for edges in children.values() for child, _inc in edges}
+        for mod in self.modules_by_file.values():
+            for var_name, rdef in mod.router_vars.items():
+                key = (mod.module, var_name)
+                if key in included_keys or key in mount_states:
+                    continue
+                own_prefix = rdef.prefix or self._resolve_prefix_expr(mod, rdef.prefix_expr)
+                state = (
+                    [own_prefix] if own_prefix else [],
+                    list(rdef.tags),
+                    list(rdef.dependencies),
+                )
+                mount_states[key] = [state]
+                queue.append((key, *state, frozenset([key])))
+
         while queue:
             cur_key, prefixes, tags, deps, visited = queue.popleft()
             for child_key, inc in children.get(cur_key, []):
@@ -2969,6 +3317,9 @@ class RepositoryAnalyzer:
                     if child_router
                     else None
                 )
+                # Flask replaces a blueprint's own url_prefix with the one given at registration.
+                if inc_prefix and child_mod and child_key[1] in child_mod.blueprint_vars:
+                    child_prefix = None
                 next_prefixes = list(prefixes)
                 if inc_prefix:
                     next_prefixes.append(inc_prefix)
@@ -3021,7 +3372,16 @@ class RepositoryAnalyzer:
                         )
                         continue
                     local_path = resolved_path
-                key = (hit.module, hit.target_var)
+                key = self._resolve_router_ref(mod, ast.Name(id=hit.target_var))
+                if key is None:
+                    if not hit.known_target:
+                        continue
+                    key = (hit.module, hit.target_var)
+                guard_deps = [
+                    *self._guard_dependencies(hit.handler),
+                    *self._class_attr_dependencies(hit.handler),
+                    *self._before_request_dependencies(mod, key),
+                ]
                 states = mount_states.get(key) or [([], [], [])]
                 doc_first = None
                 raw_doc = ast.get_docstring(hit.handler.node)
@@ -3033,7 +3393,7 @@ class RepositoryAnalyzer:
                 for prefixes, inherited_tags, inherited_deps in states:
                     full_path = join_paths([*prefixes, local_path])
                     combined_tags = list(dict.fromkeys([*inherited_tags, *hit.tags]))
-                    combined_deps = [*inherited_deps, *hit.dependencies]
+                    combined_deps = [*inherited_deps, *hit.dependencies, *guard_deps]
 
                     for method in hit.methods:
                         rid = _short_id(
@@ -3170,10 +3530,7 @@ class RepositoryAnalyzer:
                 if found is not None:
                     return found[1], None
             # Check if base is an external package.
-            if resolved_base.split(".")[0] not in self.modules_by_name and not any(
-                m.startswith(resolved_base.split(".")[0] + ".")
-                for m in self.modules_by_name
-            ):
+            if resolved_base.split(".")[0] not in self._top_level_names:
                 return None, f"External import: {candidate}"
             return None, None
 
@@ -3198,6 +3555,13 @@ class RepositoryAnalyzer:
         expr = _unwrap_optional_annotation(expr)
         if self._is_annotated_expr(expr, mod):
             return (mod, expr)
+        if isinstance(expr, ast.Attribute):
+            # Aliases used through their module, such as `auth.OrdersRead`.
+            owner_ref = _dotted_name(expr.value)
+            owner = self._module_from_ref(mod, owner_ref) if owner_ref else None
+            if owner is None or owner is mod:
+                return None
+            return self._resolve_annotated_alias(owner, ast.Name(id=expr.attr), depth + 1)
         if isinstance(expr, ast.Name):
             if expr.id in mod.annotated_aliases:
                 target_expr = mod.annotated_aliases[expr.id]
@@ -3603,6 +3967,54 @@ class RepositoryAnalyzer:
             return None, None, dotted, True
 
         return None, f"Unresolved attribute call: {dotted}", dotted, False
+
+    def direct_dependency_labels(self, route_id: str) -> list[str]:
+        """Source text of everything injected into a route, regardless of graph size limits."""
+        entry = self.routes_by_id[route_id]
+        deps = [*entry.dependencies, *self._extract_param_dependencies(entry.handler)]
+        labels: list[str] = []
+        for module, expr, _line in deps:
+            label = _expr_label(expr)
+            dep_mod = self.modules_by_name.get(module)
+            factory = self._instance_factory(dep_mod, label) if dep_mod else None
+            labels.append(f"{label} {factory[1]}" if factory is not None else label)
+        return labels
+
+    def dependency_param_names(self, graph: RouteGraph) -> set[str] | None:
+        """Parameters read by a route's dependencies, or None when some are unknown."""
+        if graph.truncated:
+            return None
+        names: set[str] = set()
+        for node in graph.nodes:
+            if node.kind == "unresolved":
+                continue
+            fn = self.functions_by_qualname.get(node.qualname)
+            cls = self.classes_by_qualname.get(node.qualname)
+            if fn is None and cls is not None:
+                found = self._lookup_class_method(cls, "__init__")
+                if found is None:
+                    # Dataclass or Pydantic model used as a dependency: fields are parameters.
+                    names.update(
+                        stmt.target.id
+                        for owner in self._class_and_bases(cls.qualname)
+                        for stmt in owner.node.body
+                        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+                    )
+                    continue
+                fn = found[1]
+            if fn is None:
+                continue
+            args = fn.node.args
+            names.update(a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs])
+            if any(
+                isinstance(sub, ast.Attribute)
+                and sub.attr in ("path_params", "view_args", "kwargs")
+                for sub in ast.walk(fn.node)
+            ):
+                return None
+        if any(edge.kind == "unresolved_depends" for edge in graph.edges):
+            return None
+        return names
 
     def extract_route_params(self, route_id: str) -> list[RouteParam]:
         """Classify a route handler's signature parameters as path, depends, or input."""
@@ -4170,6 +4582,11 @@ class RepositoryAnalyzer:
                 if dotted:
                     sym, ext_reason = self._resolve_dotted_in_module(dep_mod, dotted)
                     label = dotted
+                    if sym is None:
+                        instance_cls = self._instance_class(dep_mod, dotted)
+                        if instance_cls is not None:
+                            found = self._lookup_class_method(instance_cls, "__call__")
+                            sym = found[1] if found is not None else instance_cls
                 elif isinstance(dep_expr, ast.Call):
                     call_dotted = _dotted_name(dep_expr.func)
                     label = _expr_label(dep_expr)

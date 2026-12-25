@@ -515,15 +515,24 @@ class AnalysisService:
         return_anns: dict[str, str | None] = {}
         params_map: dict[str, list] = {}
         kwargs_map: dict[str, bool] = {}
+        dependency_params: dict[str, set[str] | None] = {}
         for route in cached.summary.routes:
             graphs[route.id] = self._get_or_build_graph(cached, route.id)
+            dependency_params[route.id] = cached.analyzer.dependency_param_names(
+                graphs[route.id]
+            )
             params_map[route.id] = cached.analyzer.extract_route_params(route.id)
             entry = cached.analyzer.routes_by_id.get(route.id)
             return_anns[route.id] = (
                 entry.handler.return_annotation if entry is not None else None
             )
             kwargs_map[route.id] = bool(
-                entry is not None and entry.handler.node.args.kwarg is not None
+                entry is not None
+                and (
+                    entry.handler.node.args.kwarg is not None
+                    # Class-based Django views read `self.kwargs` instead.
+                    or (route.framework == "django" and entry.handler.class_qualname)
+                )
             )
         return run_diagnostics(
             cached.summary.routes,
@@ -531,6 +540,11 @@ class AnalysisService:
             return_anns,
             params_by_route_id=params_map,
             has_var_kwargs=kwargs_map,
+            dependency_params=dependency_params,
+            dependency_labels={
+                route.id: cached.analyzer.direct_dependency_labels(route.id)
+                for route in cached.summary.routes
+            },
         )
 
     def get_openapi_spec(self, analysis_id: str) -> dict[str, object]:

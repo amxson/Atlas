@@ -44,7 +44,7 @@ def _node(nid: str, label: str, kind: str = "function", resolved: bool = True) -
 
 def test_detects_duplicate_and_deprecated_and_missing_response_model():
     r1 = _route("a", "GET", "/items/{id}/", line=10)
-    r2 = _route("b", "GET", "/items/<int:id>", line=20, framework="flask")
+    r2 = _route("b", "GET", "/items/{id:int}/", line=20, response_model="ItemOut")
     r3 = _route("c", "GET", "/old", line=30, deprecated=True, response_model="OldOut")
     r4 = _route("d", "DELETE", "/old", line=40, status_code="204")
 

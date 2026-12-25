@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from atlas.github import (
+    MAX_ARCHIVE_BYTES,
     InvalidArchiveError,
     InvalidGitHubUrlError,
     NoRoutesFoundError,
@@ -141,7 +142,7 @@ def test_fetch_rejects_oversized_archive():
             return httpx.Response(200, json={"private": False, "default_branch": "main"})
         return httpx.Response(
             200,
-            headers={"content-length": str(20 * 1024 * 1024)},
+            headers={"content-length": str(MAX_ARCHIVE_BYTES + 1)},
             content=b"0" * 1024,
         )
 

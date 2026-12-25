@@ -37,9 +37,9 @@ def test_discover_routes_from_bookstore_fixture():
     route_pairs = {(r.method, r.path) for r in summary.routes}
     assert route_pairs == {
         ("GET", "/health"),
-        ("GET", "/api/v1/books"),
+        ("GET", "/api/v1/books/"),
         ("GET", "/api/v1/books/{book_id}"),
-        ("POST", "/api/v1/books"),
+        ("POST", "/api/v1/books/"),
         ("GET", "/api/v1/books/stats"),
         ("HEAD", "/api/v1/books/stats"),
         ("GET", "/api/v1/books/nested/literal"),
@@ -100,7 +100,7 @@ def test_route_graph_tracks_local_class_instance_methods():
     analyzer = RepositoryAnalyzer(_load_fixture_files(), _github_meta())
     summary = analyzer.build_summary("test-id")
     create_book = next(
-        r for r in summary.routes if r.method == "POST" and r.path == "/api/v1/books"
+        r for r in summary.routes if r.method == "POST" and r.path == "/api/v1/books/"
     )
     graph = analyzer.build_route_graph(create_book.id)
     node_labels = {n.label for n in graph.nodes}
@@ -1408,12 +1408,12 @@ def test_resolves_flask_fixture_blueprints_nested_and_add_url_rule():
         ("GET", "/info"),
         ("HEAD", "/info"),
         ("GET", "/api/notes"),
-        ("POST", "/api/notes"),
+        ("POST", "/api/notes/"),
         ("GET", "/api/notes/<int:note_id>"),
         ("DELETE", "/api/notes/<int:note_id>"),
     }
-    post_note = next(r for r in summary.routes if (r.method, r.path) == ("POST", "/api/notes"))
-    assert post_note.prefix_chain == ["/api", "/notes"]
+    post_note = next(r for r in summary.routes if (r.method, r.path) == ("POST", "/api/notes/"))
+    assert post_note.prefix_chain == ["/api/notes"]
     graph = analyzer.build_route_graph(post_note.id)
     labels = {n.label for n in graph.nodes}
     assert "create_note_record" in labels

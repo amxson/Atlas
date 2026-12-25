@@ -15,7 +15,7 @@ from atlas.models import (
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 _AUTH_HINT_RE = re.compile(
-    r"(auth|perm|token|login|user|admin|role|oauth|jwt|bearer|api_?key|security|scope|owner|credential|session)",
+    r"(auth|perm|token|login|user|admin|role|oauth|jwt|bearer|api_?key|security|scope|owner|credential)",
     re.IGNORECASE,
 )
 
@@ -25,8 +25,7 @@ _SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
 def _normalize_route_key(method: str, path: str) -> tuple[str, str]:
     normalized = re.sub(r"<(?:[A-Za-z_][A-Za-z0-9_]*:)?([A-Za-z_][A-Za-z0-9_]*)>", r"{\1}", path)
     normalized = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*):[^}]+\}", r"{\1}", normalized)
-    if len(normalized) > 1:
-        normalized = normalized.rstrip("/")
+    # `/items` and `/items/` are different routes, often registered together on purpose.
     return (method.upper(), normalized or "/")
 
 
@@ -101,19 +100,22 @@ def run_diagnostics(
     return_annotations: dict[str, str | None] | None = None,
     params_by_route_id: dict[str, list[RouteParam]] | None = None,
     has_var_kwargs: dict[str, bool] | None = None,
+    dependency_params: dict[str, set[str] | None] | None = None,
+    dependency_labels: dict[str, list[str]] | None = None,
 ) -> RepoDiagnosticsResponse:
     """Evaluate static checks across routes and return sorted findings."""
     items: list[DiagnosticItem] = []
-    seen_keys: dict[tuple[str, str], list[RouteSummary]] = {}
+    seen_keys: dict[tuple[str, str, str], list[RouteSummary]] = {}
     ret_anns = return_annotations or {}
     params_map = params_by_route_id or {}
     kwargs_map = has_var_kwargs or {}
 
     for route in routes:
-        key = _normalize_route_key(route.method, route.path)
+        # Separate frameworks mean separate apps, so matching paths there do not collide.
+        key = (*_normalize_route_key(route.method, route.path), route.framework)
         seen_keys.setdefault(key, []).append(route)
 
-    for (method, norm_path), group in seen_keys.items():
+    for (method, norm_path, _framework), group in seen_keys.items():
         if len(group) < 2:
             continue
         for route in group:
@@ -179,7 +181,12 @@ def run_diagnostics(
         resolved_count = sum(1 for n in downstream if n.resolved)
         unresolved_count = len(downstream) - resolved_count
 
-        if route.method in _WRITE_METHODS and not _has_auth_dependency(graph):
+        labels = (dependency_labels or {}).get(route.id, [])
+        if (
+            route.method in _WRITE_METHODS
+            and not any(_AUTH_HINT_RE.search(label) for label in labels)
+            and not _has_auth_dependency(graph)
+        ):
             items.append(
                 DiagnosticItem(
                     severity="warning",
@@ -236,7 +243,11 @@ def run_diagnostics(
         ):
             path_params = _extract_path_param_names(route.path)
             handler_params = {p.name for p in params_map[route.id]}
-            missing = sorted(path_params - handler_params)
+            # FastAPI also passes path parameters to dependencies, so check those too.
+            consumed = (dependency_params or {}).get(route.id, set())
+            missing = (
+                [] if consumed is None else sorted(path_params - handler_params - consumed)
+            )
             if missing:
                 items.append(
                     DiagnosticItem(

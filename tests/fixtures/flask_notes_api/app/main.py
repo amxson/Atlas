@@ -29,4 +29,4 @@ def info():
     return jsonify({"service": "flask-notes"})
 
 
-app.register_blueprint(notes_bp, url_prefix="/api")
+app.register_blueprint(notes_bp, url_prefix="/api/notes")
