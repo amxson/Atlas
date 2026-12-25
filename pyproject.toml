@@ -18,6 +18,9 @@ dependencies = [
 atlas = "atlas.__main__:main"
 
 [project.optional-dependencies]
+bench = [
+    "pyyaml>=6.0,<7.0",
+]
 dev = [
     "pytest>=8.0,<10.0",
 ]

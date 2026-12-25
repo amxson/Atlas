@@ -1,0 +1,3 @@
+GET /ping
+GET POST /notes/
+GET PUT DELETE /notes/{id}/

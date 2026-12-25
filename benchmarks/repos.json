@@ -1,0 +1,78 @@
+[
+  {
+    "repo": "testdrivenio/fastapi-crud-async",
+    "commit": "4fa7ae952ece61e228135285de1b6a5ff65a1dc8",
+    "framework": "FastAPI"
+  },
+  {
+    "repo": "nsidnev/fastapi-realworld-example-app",
+    "commit": "029eb7781c60d5f563ee8990a0cbfb79b244538c",
+    "framework": "FastAPI"
+  },
+  {
+    "repo": "polarsource/polar",
+    "commit": "2b2362465db97e851e7894cabcde5e3406a09eed",
+    "framework": "FastAPI",
+    "subdir": "server/",
+    "spec": "server/tests/openapi.2026-10.json"
+  },
+  {
+    "repo": "PrefectHQ/prefect",
+    "commit": "07bc6a2475faab33cf21a4a7b02629baba45b300",
+    "framework": "FastAPI",
+    "subdir": "src/",
+    "spec": "docs/v3/api-ref/rest-api/server/schema.json"
+  },
+  {
+    "repo": "apache/airflow",
+    "commit": "bf4b625b97194a3182026cb5d8bea27ade5f8bda",
+    "framework": "FastAPI",
+    "subdir": "airflow-core/src/",
+    "spec": "airflow-core/src/airflow/api_fastapi/core_api/openapi/v2-rest-api-generated.yaml"
+  },
+  {
+    "repo": "Skyvern-AI/skyvern",
+    "commit": "8e5613cab8d00ebe9626af23e543eae7d3ef026c",
+    "framework": "FastAPI",
+    "spec": "docs/api-reference/openapi.json"
+  },
+  {
+    "repo": "miguelgrinberg/flasky",
+    "commit": "3beedd640b9146b0bd65c8c2ecf402b01798bc33",
+    "framework": "Flask"
+  },
+  {
+    "repo": "miguelgrinberg/microblog-api",
+    "commit": "e250d7115b47010ff0e7051d5868485fff4e32fb",
+    "framework": "Flask"
+  },
+  {
+    "repo": "gothinkster/flask-realworld-example-app",
+    "commit": "4b95fb2227dfeb5dd1a45d89b2bf48630b93fd28",
+    "framework": "Flask"
+  },
+  {
+    "repo": "gothinkster/django-realworld-example-app",
+    "commit": "29c9d42831fa0cfc5a4aa7561f674396eacf20a2",
+    "framework": "Django"
+  },
+  {
+    "repo": "WeblateOrg/weblate",
+    "commit": "ec2573bccd4f1eb2f15979bcb74a347046b90882",
+    "framework": "Django",
+    "spec": "docs/specs/openapi.yaml"
+  },
+  {
+    "repo": "netbox-community/netbox",
+    "commit": "d0ccb7fe26ce1ce9397ea8c2a02857287a751dd1",
+    "framework": "Django",
+    "spec": "contrib/openapi.json"
+  },
+  {
+    "repo": "goauthentik/authentik",
+    "commit": "88d976a9e46e10e5aaa93bd7494fd6d33870f13e",
+    "framework": "Django",
+    "spec": "schema.yml",
+    "spec_prefix": "/api/v3"
+  }
+]

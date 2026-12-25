@@ -1,0 +1,12 @@
+POST /api/users
+POST /api/users/login
+GET PUT /api/user
+GET /api/profiles/{username}
+POST DELETE /api/profiles/{username}/follow
+GET /api/tags
+GET POST /api/articles
+GET /api/articles/feed
+GET PUT DELETE /api/articles/{slug}
+POST DELETE /api/articles/{slug}/favorite
+GET POST /api/articles/{slug}/comments
+DELETE /api/articles/{slug}/comments/{comment_id}

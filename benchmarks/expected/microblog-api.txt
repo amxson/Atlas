@@ -1,0 +1,17 @@
+GET /
+POST PUT DELETE /api/tokens
+POST PUT /api/tokens/reset
+GET POST /api/tokens/oauth2/<provider>
+GET POST /api/users
+GET /api/users/<int:id>
+GET /api/users/<username>
+GET PUT /api/me
+GET /api/me/following
+GET /api/me/followers
+GET POST DELETE /api/me/following/<int:id>
+GET /api/users/<int:id>/following
+GET /api/users/<int:id>/followers
+GET /api/users/<int:id>/posts
+GET POST /api/posts
+GET PUT DELETE /api/posts/<int:id>
+GET /api/feed

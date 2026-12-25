@@ -414,6 +414,14 @@ def _collect_url_lists(mod: ModuleIndex) -> dict[str, list[ast.expr]]:
     return lists
 
 
+def _drf_router_trailing_slash(mod: ModuleIndex, router_name: str) -> str:
+    for value in _collect_url_lists(mod).get(router_name, []):
+        for kw in value.keywords if isinstance(value, ast.Call) else []:
+            if kw.arg == "trailing_slash" and isinstance(kw.value, ast.Constant):
+                return "/" if kw.value.value else ""
+    return "/"
+
+
 def _extract_drf_action_decorator(
     fn: FunctionRecord, mod: ModuleIndex
 ) -> tuple[bool, list[str], str] | None:
@@ -1930,6 +1938,7 @@ class RepositoryAnalyzer:
         mod: ModuleIndex,
         router_regs: list[tuple[str, ast.expr, int]],
         prefixes: list[str],
+        slash: str = "/",
     ) -> None:
         for raw_prefix, vs_expr, reg_line in router_regs:
             dotted = _dotted_name(vs_expr)
@@ -1938,13 +1947,12 @@ class RepositoryAnalyzer:
                 self._external_django_views.append(f"{mod.file}:{reg_line}")
                 continue
             base = raw_prefix.strip("/")
-            base = f"{base}/" if base else ""
             lookup = (
                 self._get_class_str_attr(cls, "lookup_url_kwarg")
                 or self._get_class_str_attr(cls, "lookup_field")
                 or "pk"
             )
-            detail = f"{base}<{lookup}>/"
+            detail = f"{base}/<{lookup}>".lstrip("/")
             inherited = {
                 action
                 for name in self._external_base_names(cls)
@@ -1967,7 +1975,7 @@ class RepositoryAnalyzer:
                     if meta is None:
                         continue
                     is_detail, methods, url_path = meta
-                    path = f"{detail if is_detail else base}{url_path}/"
+                    path = f"{detail if is_detail else base}/{url_path}".lstrip("/")
                     found.extend((method, path, method_fn) for method in methods)
             for method, path, handler in found:
                 if allowed is not None and method not in allowed:
@@ -1976,7 +1984,7 @@ class RepositoryAnalyzer:
                     seen_route_ids,
                     method,
                     prefixes,
-                    path,
+                    path + slash if path else path,
                     handler,
                     mod.file,
                     reg_line,
@@ -2118,7 +2126,11 @@ class RepositoryAnalyzer:
         for mod, item in items:
             if isinstance(item, str):
                 self._emit_drf_router_routes(
-                    seen_route_ids, mod, self._drf_routers[mod.file][item], prefixes
+                    seen_route_ids,
+                    mod,
+                    self._drf_routers[mod.file][item],
+                    prefixes,
+                    _drf_router_trailing_slash(mod, item),
                 )
                 continue
             if not isinstance(item, ast.Call):

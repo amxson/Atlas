@@ -1,0 +1,36 @@
+GET POST /
+GET /shutdown
+GET /user/<username>
+GET POST /edit-profile
+GET POST /edit-profile/<int:id>
+GET POST /post/<int:id>
+GET POST /edit/<int:id>
+GET /follow/<username>
+GET /unfollow/<username>
+GET /followers/<username>
+GET /followed_by/<username>
+GET /all
+GET /followed
+GET /moderate
+GET /moderate/enable/<int:id>
+GET /moderate/disable/<int:id>
+GET /auth/unconfirmed
+GET POST /auth/login
+GET /auth/logout
+GET POST /auth/register
+GET /auth/confirm/<token>
+GET /auth/confirm
+GET POST /auth/change-password
+GET POST /auth/reset
+GET POST /auth/reset/<token>
+GET POST /auth/change_email
+GET /auth/change_email/<token>
+GET /api/v1/users/<int:id>
+GET /api/v1/users/<int:id>/posts/
+GET /api/v1/users/<int:id>/timeline/
+GET POST /api/v1/posts/
+GET PUT /api/v1/posts/<int:id>
+POST /api/v1/tokens/
+GET /api/v1/comments/
+GET /api/v1/comments/<int:id>
+GET POST /api/v1/posts/<int:id>/comments/
