@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from functools import wraps
 from pathlib import Path
-from typing import Callable
+import threading
+from typing import Callable, TypeVar
 import uuid
 
 from atlas.analyzer import RepositoryAnalyzer
@@ -18,6 +20,8 @@ from atlas.github import (
     RepoNotFoundError,
     RepoSnapshot,
     _is_excluded_path,
+    decode_analysis_id,
+    encode_analysis_id,
     fetch_public_repo,
     parse_github_url,
 )
@@ -46,12 +50,31 @@ from atlas.models import (
     SymbolUsagesResponse,
 )
 
+_T = TypeVar("_T")
+
+
+def _exclusive(method: Callable[..., _T]) -> Callable[..., _T]:
+    """Make sure the analysis is loaded, then run one query at a time.
+
+    Analyzers fill their caches lazily and are not safe to share between threads. Downloads
+    happen before the lock is taken, so a slow one never blocks other visitors' queries.
+    """
+
+    @wraps(method)
+    def wrapper(self: "AnalysisService", analysis_id: str, *args, **kwargs) -> _T:
+        self.ensure_loaded(analysis_id)
+        with self._lock:
+            return method(self, analysis_id, *args, **kwargs)
+
+    return wrapper
+
 
 @dataclass
 class CachedAnalysis:
     summary: AnalysisSummary
     analyzer: RepositoryAnalyzer
     route_graphs: dict[str, RouteGraph] = field(default_factory=dict)
+    source_bytes: int = 0
 
 
 class AnalysisService:
@@ -61,8 +84,12 @@ class AnalysisService:
         self,
         max_cached: int = 20,
         fetcher: Callable[[GitHubTarget], RepoSnapshot] | None = None,
+        max_cached_bytes: int | None = None,
     ):
         self.max_cached = max_cached
+        self.max_cached_bytes = max_cached_bytes
+        self._lock = threading.RLock()
+        self._restore_lock = threading.Lock()
         self.fetcher = fetcher or fetch_public_repo
         self._cache: OrderedDict[str, CachedAnalysis] = OrderedDict()
 
@@ -73,12 +100,54 @@ class AnalysisService:
         while len(self._cache) > self.max_cached:
             self._cache.popitem(last=False)
 
+    def _make_room(self, incoming_bytes: int) -> None:
+        """Drop old analyses before a new one is parsed, which is when memory peaks."""
+        if self.max_cached_bytes is None:
+            return
+        room = self.max_cached_bytes - incoming_bytes
+        while self._cache and sum(c.source_bytes for c in self._cache.values()) > room:
+            self._cache.popitem(last=False)
+
+    def is_loaded(self, analysis_id: str) -> bool:
+        return analysis_id in self._cache
+
+    def ensure_loaded(self, analysis_id: str) -> None:
+        """Rebuild an analysis this process no longer has, or never had, from its ID."""
+        if self.is_loaded(analysis_id):
+            return
+        target = decode_analysis_id(analysis_id)
+        if target is None:
+            return
+        with self._restore_lock:
+            if not self.is_loaded(analysis_id):
+                self.analyze_snapshot(self.fetcher(target))
+
+    def get(self, analysis_id: str) -> CachedAnalysis:
+        cached = self._cache.get(analysis_id)
+        if cached is None:
+            raise RepoNotFoundError(
+                "Analysis session not found or expired. Re-analyze the repository URL."
+            )
+        self._cache.move_to_end(analysis_id)
+        return cached
+
     def analyze_snapshot(self, snapshot: RepoSnapshot) -> AnalysisSummary:
         if not snapshot.files:
             raise NoRoutesFoundError(
                 "No Python files were found in this repository outside excluded test/build folders."
             )
 
+        analysis_id = encode_analysis_id(snapshot) or uuid.uuid4().hex[:12]
+        with self._lock:
+            if analysis_id in self._cache:
+                return self.get(analysis_id).summary
+            source_bytes = sum(map(len, snapshot.files.values()))
+            self._make_room(source_bytes)
+            return self._analyze_snapshot(snapshot, analysis_id, source_bytes)
+
+    def _analyze_snapshot(
+        self, snapshot: RepoSnapshot, analysis_id: str, source_bytes: int
+    ) -> AnalysisSummary:
         meta = RepoMetadata(
             owner=snapshot.owner,
             repo=snapshot.repo,
@@ -89,7 +158,6 @@ class AnalysisService:
         analyzer = RepositoryAnalyzer(snapshot.files, meta)
         analyzer.warnings = [*snapshot.warnings, *analyzer.warnings]
 
-        analysis_id = uuid.uuid4().hex[:12]
         summary = analyzer.build_summary(
             analysis_id=analysis_id,
             truncated_files=snapshot.truncated_files,
@@ -99,7 +167,13 @@ class AnalysisService:
                 f"No FastAPI, Flask, Django, or Starlette routes were detected across {summary.stats.files_parsed} Python file(s)."
             )
 
-        self._store(CachedAnalysis(summary=summary, analyzer=analyzer))
+        self._store(
+            CachedAnalysis(
+                summary=summary,
+                analyzer=analyzer,
+                source_bytes=source_bytes,
+            )
+        )
         return summary
 
     def analyze_github_url(self, raw_url: str) -> AnalysisSummary:
@@ -155,13 +229,9 @@ class AnalysisService:
             cached.route_graphs[route_id] = graph
         return graph
 
+    @_exclusive
     def get_route_detail(self, analysis_id: str, route_id: str) -> RouteDetail:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
 
         entry = cached.analyzer.routes_by_id.get(route_id)
         if entry is None:
@@ -181,13 +251,9 @@ class AnalysisService:
             schemas=schemas,
         )
 
+    @_exclusive
     def search_routes(self, analysis_id: str, query: str) -> RouteSearchResponse:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
 
         cleaned = (query or "").strip()
         q = cleaned.lower()
@@ -233,13 +299,9 @@ class AnalysisService:
 
         return RouteSearchResponse(query=cleaned, matches=matches)
 
+    @_exclusive
     def get_overview(self, analysis_id: str) -> RepoOverview:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
 
         method_counts: dict[str, int] = {}
         resolved_ids: set[str] = set()
@@ -292,28 +354,20 @@ class AnalysisService:
             top_dependencies=top_deps[:12],
         )
 
+    @_exclusive
     def get_schemas(self, analysis_id: str) -> RepoSchemasResponse:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
         ordered = sorted(
             cached.analyzer.schemas_by_qualname.values(),
             key=lambda s: (s.file, s.line, s.name.lower()),
         )
         return RepoSchemasResponse(schemas=ordered)
 
+    @_exclusive
     def find_symbol_usages(
         self, analysis_id: str, symbol: str
     ) -> SymbolUsagesResponse:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
 
         cleaned = (symbol or "").strip()
         needle = cleaned.lower()
@@ -355,13 +409,9 @@ class AnalysisService:
 
         return SymbolUsagesResponse(symbol=cleaned, usages=usages)
 
+    @_exclusive
     def get_architecture(self, analysis_id: str) -> RepoArchitecture:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
 
         module_counts: dict[str, int] = {}
         target_info: dict[str, dict[str, object]] = {}
@@ -447,15 +497,11 @@ class AnalysisService:
             shared_deps_count=shared_deps_count,
         )
 
+    @_exclusive
     def compare_routes(
         self, analysis_id: str, left_id: str, right_id: str
     ) -> RouteComparison:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
 
         left_entry = cached.analyzer.routes_by_id.get(left_id)
         right_entry = cached.analyzer.routes_by_id.get(right_id)
@@ -504,13 +550,9 @@ class AnalysisService:
             right_only_params=sorted(right_params - left_params),
         )
 
+    @_exclusive
     def get_diagnostics(self, analysis_id: str) -> RepoDiagnosticsResponse:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
         graphs: dict[str, RouteGraph] = {}
         return_anns: dict[str, str | None] = {}
         params_map: dict[str, list] = {}
@@ -547,26 +589,18 @@ class AnalysisService:
             },
         )
 
+    @_exclusive
     def get_openapi_spec(self, analysis_id: str) -> dict[str, object]:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
         details = [
             self.get_route_detail(analysis_id, r.id) for r in cached.summary.routes
         ]
         schemas = self.get_schemas(analysis_id).schemas
         return build_openapi_spec(cached.summary, details, schemas)
 
+    @_exclusive
     def list_files(self, analysis_id: str) -> RepoFilesResponse:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
         route_counts: dict[str, int] = {}
         for r in cached.summary.routes:
             route_counts[r.file] = route_counts.get(r.file, 0) + 1
@@ -580,13 +614,9 @@ class AnalysisService:
         ]
         return RepoFilesResponse(files=items)
 
+    @_exclusive
     def get_file_content(self, analysis_id: str, file_path: str) -> RepoFileContent:
-        cached = self._cache.get(analysis_id)
-        if cached is None:
-            raise RepoNotFoundError(
-                "Analysis session not found or expired. Re-analyze the repository URL."
-            )
-        self._cache.move_to_end(analysis_id)
+        cached = self.get(analysis_id)
         # Look up strictly by exact in-memory repository key; reject traversal or missing files.
         cleaned = (file_path or "").replace("\\", "/").strip()
         if not cleaned or cleaned.startswith("/") or ".." in cleaned.split("/"):

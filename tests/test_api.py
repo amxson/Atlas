@@ -697,7 +697,7 @@ def test_app_version_and_packaging_script():
     from atlas import __version__
 
     app = create_app(AnalysisService())
-    assert app.version == __version__ == "0.4.0"
+    assert app.version == __version__ == "0.5.0"
 
     pyproject = tomllib.loads(
         (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")

@@ -1471,9 +1471,11 @@ async function handleAnalyze(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showError(data.detail || "Unable to analyze repository.");
+      showError(
+        data.detail || "This repository took too long to analyze. Try a smaller one."
+      );
       return;
     }
     if (data?.repo?.source_type === "github" && url) {

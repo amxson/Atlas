@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atlas"
-version = "0.4.0"
+version = "0.5.0"
 description = "Interactive FastAPI, Flask, Django, and Starlette route call-graph explorer for GitHub repositories"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -30,6 +30,9 @@ include = ["atlas*"]
 
 [tool.setuptools.package-data]
 atlas = ["static/*"]
+
+[tool.vercel]
+entrypoint = "atlas.hosted:app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
