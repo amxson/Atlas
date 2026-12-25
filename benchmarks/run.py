@@ -1,11 +1,11 @@
 """Score Atlas against real repositories whose routes are already known.
 
 Large projects are compared with the OpenAPI file they publish. Small ones are compared with
-route lists written by hand from their source (`benchmarks/expected/`). Nothing is imported
+complete route lists read from their source (`benchmarks/expected/`). Nothing is imported
 or executed. Every repository is pinned to a commit.
 
     pip install -e ".[bench]"
-    python benchmarks/run.py            # everything, downloads about 800 MB
+    python benchmarks/run.py            # everything, downloads about 600 MB
     python benchmarks/run.py flasky     # one repository
 """
 
@@ -117,7 +117,7 @@ def main() -> None:
         hits = expected & found
         # Published specs leave out internal routes, so extras only mean something for full lists.
         extras = "n/a" if "spec" in entry else str(len(found - expected))
-        source = "published OpenAPI" if "spec" in entry else "hand-written list"
+        source = "published OpenAPI" if "spec" in entry else "list read from source"
         print(
             f"| [{name}](https://github.com/{entry['repo']}) | {entry['framework']} | {source} "
             f"| {len(hits)} of {len(expected)} ({len(hits) / len(expected):.0%}) "

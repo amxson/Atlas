@@ -19,5 +19,6 @@ Atlas uses the standard open-source Python packages listed below. Each package r
 ## Development Dependencies
 
 - **pytest** (MIT License) — Copyright (c) 2004 Holger Krekel and others
+- **PyYAML** (MIT License), used only by the benchmark — Copyright (c) 2017-2021 Ingy döt Net, Copyright (c) 2006-2016 Kirill Simonov
 
 Full license texts are distributed inside each package's wheel metadata (`*.dist-info/licenses/`).
